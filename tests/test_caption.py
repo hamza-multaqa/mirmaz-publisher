@@ -1,0 +1,145 @@
+# -*- coding: utf-8 -*-
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.caption import build_caption, norm_handle, rebase_entities  # noqa: E402
+
+# النص كما يوصل من @Mirmaz_Commercial (من صورة IMG_9270)
+SRC = (
+    "سجّل بالكورس الثاني لمادة الاحياء وحصّل الأول مجاني ويه الأستاذ مصطفى الحافظ.\n"
+    "الكورس الثاني يبدأ من الفصل الخامس. 📚\n"
+    "\n"
+    "🔹 كورس ثاني مع امتحانات إلكترونية بـ100 ألف\n"
+    "🔹 كورس ثاني مع امتحانات حضوريّة بـ150 ألف\n"
+    "\n"
+    "سجّل هسه وخلي التفوق أول أهدافك للسنة الجديدة\n"
+    "\n"
+    "للحجز والاستفسار:\n"
+    "📱 معرّف تليگرام المكتبة:\n"
+    "📱 رقم واتساب المكتبة:\n"
+    "\n"
+    "#اني_مرمزان_وانت\n"
+    "#نادي_مرمزان_السري"
+)
+
+# النص كما نشره هو (من صورة IMG_9271) - الفرق بس القيمتين
+EXPECTED = SRC.replace(
+    "📱 معرّف تليگرام المكتبة:\n📱 رقم واتساب المكتبة:",
+    "📱 معرّف تليگرام المكتبة: @mlq_tb\n📱 رقم واتساب المكتبة: 07721355700",
+)
+
+H, P = "@mlq_tb", "07721355700"
+
+
+class TestCaption(unittest.TestCase):
+    def test_real_post(self):
+        self.assertEqual(build_caption(SRC, H, P), EXPECTED)
+
+    def test_spelling_variants(self):
+        for word in ["تليكرام", "تيليجرام", "تلغرام", "تلگرام", "تلجرام", "تليگرام", "تلیگرام"]:
+            src = "سطر\n📱 معرّف %s المكتبة:\n📱 رقم واتساب المكتبة:\n#وسم" % word
+            out = build_caption(src, H, P)
+            self.assertIn("📱 معرّف %s المكتبة: @mlq_tb" % word, out, word)
+            self.assertIn("📱 رقم واتساب المكتبة: 07721355700", out)
+            self.assertTrue(out.endswith("#وسم"))
+
+    def test_whatsapp_variants(self):
+        for word in ["واتساب", "وتساب", "واتس اب", "واتسآب"]:
+            src = "📱 معرّف تليكرام المكتبة:\n📱 رقم %s المكتبة:" % word
+            out = build_caption(src, H, P)
+            self.assertIn("@mlq_tb", out)
+            self.assertIn("07721355700", out)
+
+    def test_no_emoji_and_trailing_spaces(self):
+        src = "معرّف تليكرام المكتبة:   \nرقم واتساب المكتبة:      \n#وسم"
+        out = build_caption(src, H, P)
+        self.assertEqual(out, "معرّف تليكرام المكتبة: @mlq_tb\nرقم واتساب المكتبة: 07721355700\n#وسم")
+
+    def test_old_value_replaced(self):
+        src = "معرّف تليكرام المكتبة: @old_shop\nرقم واتساب المكتبة: 07700000000"
+        out = build_caption(src, H, P)
+        self.assertEqual(out, "معرّف تليكرام المكتبة: @mlq_tb\nرقم واتساب المكتبة: 07721355700")
+
+    def test_idempotent(self):
+        once = build_caption(SRC, H, P)
+        twice = build_caption(once, H, P)
+        self.assertEqual(once, twice)
+
+    def test_missing_labels_with_hashtags(self):
+        src = "منشور بدون لابلز\n\n#وسم_اول\n#وسم_ثاني"
+        out = build_caption(src, H, P)
+        self.assertEqual(
+            out,
+            "منشور بدون لابلز\n\nللحجز والاستفسار:\n"
+            "📱 معرّف تليكرام المكتبة: @mlq_tb\n"
+            "📱 رقم واتساب المكتبة: 07721355700\n#وسم_اول\n#وسم_ثاني",
+        )
+
+    def test_missing_labels_no_hashtags(self):
+        src = "منشور بسيط"
+        out = build_caption(src, H, P)
+        self.assertTrue(out.startswith("منشور بسيط\nللحجز والاستفسار:\n"))
+        self.assertTrue(out.endswith("07721355700"))
+
+    def test_heading_present_labels_missing(self):
+        src = "منشور\n\nللحجز والاستفسار:\n#وسم"
+        out = build_caption(src, H, P)
+        self.assertEqual(
+            out,
+            "منشور\n\nللحجز والاستفسار:\n"
+            "📱 معرّف تليكرام المكتبة: @mlq_tb\n"
+            "📱 رقم واتساب المكتبة: 07721355700\n#وسم",
+        )
+
+    def test_only_one_label(self):
+        src = "📱 معرّف تليكرام المكتبة:\n#وسم"
+        out = build_caption(src, H, P)
+        self.assertEqual(
+            out,
+            "📱 معرّف تليكرام المكتبة: @mlq_tb\n📱 رقم واتساب المكتبة: 07721355700\n#وسم",
+        )
+        src2 = "📱 رقم واتساب المكتبة:\n#وسم"
+        out2 = build_caption(src2, H, P)
+        self.assertEqual(
+            out2,
+            "📱 معرّف تليكرام المكتبة: @mlq_tb\n📱 رقم واتساب المكتبة: 07721355700\n#وسم",
+        )
+
+    def test_crlf(self):
+        src = "سطر\r\n📱 معرّف تليكرام المكتبة:\r\n#وسم"
+        out = build_caption(src, H, P)
+        self.assertEqual(out, "سطر\r\n📱 معرّف تليكرام المكتبة: @mlq_tb\r\n📱 رقم واتساب المكتبة: 07721355700\r\n#وسم")
+
+    def test_handle_without_at(self):
+        self.assertEqual(norm_handle("mlq_tb"), "@mlq_tb")
+        self.assertEqual(norm_handle(" @mlq_tb "), "@mlq_tb")
+        self.assertEqual(norm_handle(""), "")
+
+    def test_empty_text(self):
+        out = build_caption("", H, P)
+        self.assertIn("@mlq_tb", out)
+        self.assertIn("07721355700", out)
+
+    def test_entities_rebased(self):
+        try:
+            from telethon.tl.types import MessageEntityBold, MessageEntityTextUrl
+        except Exception:
+            self.skipTest("telethon غير مثبت")
+        src = "عنوان عريض\nمعرّف تليكرام المكتبة:\nرقم واتساب المكتبة:"
+        ents = [
+            MessageEntityBold(offset=0, length=10),
+            MessageEntityTextUrl(offset=13, length=9, url="https://t.me/x"),
+        ]
+        out = build_caption(src, H, P)
+        new = rebase_entities(ents, src, out, H, P)
+        self.assertEqual(len(new), 2)
+        self.assertEqual(out[new[0].offset:new[0].offset + new[0].length], "عنوان عريض")
+        self.assertEqual(new[1].url, "https://t.me/x")
+        self.assertEqual(out[new[1].offset:new[1].offset + new[1].length], src[13:22])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

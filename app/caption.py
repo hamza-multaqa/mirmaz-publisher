@@ -1,0 +1,263 @@
+# -*- coding: utf-8 -*-
+"""تعبئة بيانات المكتبة في نص منشور مرمزان.
+
+الدالة الأساسية: build_caption(text, handle, phone) -> نص جديد.
+لا يلمس أي شيء غير القيمتين المطلوبتين (وتنسيقات النص إن وجدت).
+"""
+from __future__ import annotations
+
+import re
+from typing import List, Optional, Sequence, Tuple
+
+# ---------------------------------------------------------------------------
+# تطبيع عربي للمقارنة فقط (النص الأصلي لا يتغير)
+# ---------------------------------------------------------------------------
+
+_TATWEEL = 0x0640
+_DIACRITICS = (
+    set(range(0x064B, 0x0660))
+    | {0x0670, 0x0653, 0x0654, 0x0655, 0x0656, 0x0657, 0x0658}
+    | set(range(0x06D6, 0x06EE))
+    | set(range(0x0610, 0x061B))
+)
+_ZERO_WIDTH = {0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0xFEFF}
+
+_FOLD = {
+    ord("أ"): "ا", ord("إ"): "ا", ord("آ"): "ا", ord("ٱ"): "ا", ord("ٲ"): "ا",
+    ord("ى"): "ي", ord("ئ"): "ي", ord("ؤ"): "و", ord("ة"): "ه",
+    ord("ی"): "ي", ord("ې"): "ي", ord("ە"): "ه", ord("ھ"): "ه",
+    ord("گ"): "ك", ord("ک"): "ك", ord("ڪ"): "ك",
+    ord("پ"): "ب", ord("چ"): "ج", ord("ڤ"): "ف", ord("ژ"): "ز", ord("ۀ"): "ه",
+}
+
+# «معرّف تليكرام المكتبة» بكل تهجئاتها: تليكرام / تليگرام / تلغرام / تلگرام /
+# تيليجرام / تلجرام ...  وبعد التطبيع كلها تصبح: ت ل [ي] ل [ي] (ك|غ|ج|ق) ر ا م
+_RE_TG = re.compile(r"معر?ف\s*ت[ي]?ل[ي]?\s*(?:ك|غ|ج|ق)?رام\s*المكتبه")
+# «رقم واتساب المكتبة»: واتساب / وتساب / واتس اب / واتساپ / whatsapp
+_RE_WA = re.compile(
+    r"رقم\s*(?:واتس|وتس)\s*[اآ]?ب\s*المكتبه"
+    r"|رقم\s*whats\s*app\s*المكتبه"
+    r"|رقم\s*واتس\s*اب\s*المكتبه"
+)
+# «للحجز والاستفسار»
+_RE_HEAD = re.compile(r"للحجز\s*و\s*ال?استفسار")
+
+_COLONS = ":：؛٬"
+
+TG_LABEL = "📱 معرّف تليكرام المكتبة:"
+WA_LABEL = "📱 رقم واتساب المكتبة:"
+HEAD_LINE = "للحجز والاستفسار:"
+
+
+def norm_handle(value: str) -> str:
+    v = (value or "").strip()
+    if not v:
+        return ""
+    if v.startswith("@") or v.startswith("http://") or v.startswith("https://") or v.startswith("t.me/"):
+        return v
+    return "@" + v
+
+
+def norm_phone(value: str) -> str:
+    return (value or "").strip()
+
+
+def _normalized_view(text: str, start: int, end: int) -> Tuple[str, List[int]]:
+    """نص مطبّع للفترة [start,end) مع خريطة لكل حرف إلى موقعه الأصلي."""
+    out: List[str] = []
+    idx: List[int] = []
+    for i in range(start, end):
+        ch = text[i]
+        o = ord(ch)
+        if o in _DIACRITICS or o == _TATWEEL or o in _ZERO_WIDTH:
+            continue
+        ch = _FOLD.get(o, ch)
+        out.append(ch)
+        idx.append(i)
+    return "".join(out), idx
+
+
+_EDIT_SEQ = [0]
+
+
+class _Edit:
+    __slots__ = ("start", "end", "repl", "order")
+
+    def __init__(self, start: int, end: int, repl: str):
+        _EDIT_SEQ[0] += 1
+        self.start = start
+        self.end = end
+        self.repl = repl
+        self.order = _EDIT_SEQ[0]
+
+
+def _line_spans(text: str) -> List[Tuple[int, int]]:
+    """(بداية السطر، نهاية السطر بدون فاصل السطر) لكل سطر."""
+    spans: List[Tuple[int, int]] = []
+    i = 0
+    n = len(text)
+    while i <= n:
+        j = i
+        while j < n and text[j] not in "\r\n":
+            j += 1
+        spans.append((i, j))
+        if j >= n:
+            break
+        if text[j] == "\r" and j + 1 < n and text[j + 1] == "\n":
+            i = j + 2
+        else:
+            i = j + 1
+        if i > n:
+            break
+    return spans
+
+
+def _label_hit(text: str, ls: int, le: int, pattern: re.Pattern) -> Optional[Tuple[int, int]]:
+    """يرجع (نهاية اللابل الأصلية، بداية القيمة الأصلية) أو None."""
+    view, idx = _normalized_view(text, ls, le)
+    m = pattern.search(view)
+    if not m:
+        return None
+    label_end = idx[m.end() - 1] + 1
+    # نبدأ الاستبدال من بعد النقطتين مباشرة (أو من نهاية اللابل إذا ماكو نقطتين)
+    p = label_end
+    while p < le and text[p] in " \t\u00a0":
+        p += 1
+    if p < le and text[p] in _COLONS:
+        p += 1
+    else:
+        p = label_end
+    return label_end, p
+
+
+def _find_head(text: str, spans) -> Optional[int]:
+    for (ls, le) in spans:
+        view, _ = _normalized_view(text, ls, le)
+        if _RE_HEAD.search(view):
+            return ls
+    return None
+
+
+def _find_first_hashtag_line(text: str, spans) -> Optional[int]:
+    for (ls, le) in spans:
+        if text[ls:le].lstrip().startswith("#"):
+            return ls
+    return None
+
+
+def _sep(text: str, pos: int) -> str:
+    """فراغ واحد قبل القيمة، إلا إذا كان قبله فراغ أصلاً."""
+    if pos > 0 and text[pos - 1] in " \t\u00a0":
+        return ""
+    return " "
+
+
+def _apply(text: str, edits: Sequence[_Edit]) -> str:
+    out = text
+    for ed in sorted(edits, key=lambda e: (e.start, e.order), reverse=True):
+        out = out[: ed.start] + ed.repl + out[ed.end:]
+    return out
+
+
+def _map_pos(p: int, edits: Sequence[_Edit], is_end: bool) -> int:
+    shift = 0
+    for ed in sorted(edits, key=lambda e: e.start):
+        if p >= ed.end:
+            shift += len(ed.repl) - (ed.end - ed.start)
+        elif p <= ed.start:
+            break
+        else:  # داخل القيمة المستبدلة
+            return ed.start + shift + (len(ed.repl) if is_end else 0)
+    return p + shift
+
+
+def _nl(text: str) -> str:
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def _compute_edits(text: str, handle: str, phone: str) -> List[_Edit]:
+    """كل التعديلات المطلوبة على النص (تُستخدم للنص والتنسيقات سوية)."""
+    handle = norm_handle(handle)
+    phone = norm_phone(phone)
+    spans = _line_spans(text)
+    edits: List[_Edit] = []
+    tg = wa = None
+    for (ls, le) in spans:
+        if tg is None:
+            hit = _label_hit(text, ls, le, _RE_TG)
+            if hit:
+                tg = (ls, le, hit[1])
+                continue
+        if wa is None:
+            hit = _label_hit(text, ls, le, _RE_WA)
+            if hit:
+                wa = (ls, le, hit[1])
+
+    nl = _nl(text)
+    if tg and handle:
+        edits.append(_Edit(tg[2], tg[1], " " + handle))
+    if wa and phone:
+        edits.append(_Edit(wa[2], wa[1], " " + phone))
+    # سطر ناقص: نضيفه جنب أخوه
+    if tg and not wa and phone:
+        edits.append(_Edit(tg[1], tg[1], nl + WA_LABEL + " " + phone))
+    if wa and not tg and handle:
+        edits.append(_Edit(wa[0], wa[0], TG_LABEL + " " + handle + nl))
+    if not tg and not wa:
+        block_lines = []
+        if _find_head(text, spans) is None:
+            block_lines.append(HEAD_LINE)
+        if handle:
+            block_lines.append(TG_LABEL + " " + handle)
+        if phone:
+            block_lines.append(WA_LABEL + " " + phone)
+        block = nl.join(block_lines)
+        ht = _find_first_hashtag_line(text, spans)
+        if ht is not None:
+            edits.append(_Edit(ht, ht, block + nl))
+        else:
+            if text and not text.endswith(("\n", "\r")):
+                block = nl + block
+            edits.append(_Edit(len(text), len(text), block))
+    return edits
+
+
+def build_caption(text: str, handle: str, phone: str) -> str:
+    """يرجع النص النهائي مع تعبئة المعرّف والرقم."""
+    text = text or ""
+    handle = norm_handle(handle)
+    phone = norm_phone(phone)
+    if not handle and not phone:
+        return text
+    return _apply(text, _compute_edits(text, handle, phone))
+
+
+# ---------------------------------------------------------------------------
+# إعادة تثبيت تنسيقات تليكرام (bold / link / ...) على النص الجديد
+# ---------------------------------------------------------------------------
+
+def rebase_entities(entities, original: str, new_text: str, handle: str, phone: str):
+    """يرجع (entities الجديدة) بعد إزاحة مواقعها حسب النص الجديد."""
+    if not entities:
+        return None
+    # نعيد بناء نفس التعديلات لمقارنة المواقع
+    edits = _compute_edits(original, handle, phone)
+    out = []
+    for ent in entities:
+        o = _map_pos(ent.offset, edits, False)
+        e = _map_pos(ent.offset + ent.length, edits, True)
+        if e <= o:
+            continue
+        try:
+            clone = ent.__class__(**{**ent.to_dict(), "offset": o, "length": e - o})
+            clone.to_dict().pop("_", None)
+        except Exception:
+            try:
+                import copy as _copy
+                clone = _copy.copy(ent)
+                clone.offset = o
+                clone.length = e - o
+            except Exception:
+                continue
+        out.append(clone)
+    return out or None

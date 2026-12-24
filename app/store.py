@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""قاعدة البيانات المحلية: منع التكرار + السجل."""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from .paths import db_path
+
+HELD = "held"
+SENDING = "sending"
+SENT = "sent"
+FAILED = "failed"
+IGNORED = "ignored"
+UNKNOWN = "unknown"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS items (
+    key           TEXT PRIMARY KEY,
+    chat_id       INTEGER,
+    msg_id        INTEGER,
+    arrived_at    TEXT NOT NULL,
+    text_original TEXT,
+    text_final    TEXT,
+    status        TEXT NOT NULL,
+    auto          INTEGER DEFAULT 0,
+    posted_msg_id INTEGER,
+    posted_at     TEXT,
+    error         TEXT,
+    media_path    TEXT,
+    source_key    TEXT,
+    source_label  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
+CREATE INDEX IF NOT EXISTS idx_items_arrived ON items(arrived_at);
+"""
+
+
+def now_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Store:
+    def __init__(self, path: Optional[Path] = None):
+        self.path = path or db_path()
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.executescript(_SCHEMA)
+            for col in ("media_path", "source_key", "source_label"):
+                try:
+                    self._conn.execute("ALTER TABLE items ADD COLUMN %s TEXT" % col)
+                except Exception:
+                    pass
+            self._conn.commit()
+
+    # -- داخلي -----------------------------------------------------------
+    def _exec(self, sql: str, args=()):
+        with self._lock:
+            cur = self._conn.execute(sql, args)
+            self._conn.commit()
+            return cur
+
+    # -- الاستعلام --------------------------------------------------------
+    def is_known(self, key: str) -> bool:
+        with self._lock:
+            row = self._conn.execute("SELECT 1 FROM items WHERE key = ?", (key,)).fetchone()
+        return row is not None
+
+    def get(self, key: str) -> Optional[Dict]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM items WHERE key = ?", (key,)).fetchone()
+        return dict(row) if row else None
+
+    def items(self, limit: int = 300) -> List[Dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM items ORDER BY arrived_at DESC, msg_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def pending(self) -> List[Dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM items WHERE status IN (?,?,?) "
+                "ORDER BY arrived_at DESC, msg_id DESC LIMIT 100",
+                (HELD, FAILED, UNKNOWN),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_pending(self) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM items WHERE status IN (?,?,?)",
+                (HELD, FAILED, UNKNOWN),
+            ).fetchone()
+        return int(row["c"]) if row else 0
+
+    def last_sent(self) -> Optional[Dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM items WHERE status = ? ORDER BY posted_at DESC LIMIT 1", (SENT,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    # -- الكتابة ----------------------------------------------------------
+    def add(
+        self,
+        key: str,
+        chat_id: int,
+        msg_id: int,
+        text_original: str,
+        text_final: str,
+        status: str = HELD,
+        auto: bool = False,
+        source_key: str = "",
+        source_label: str = "",
+    ) -> bool:
+        """يسجّل الرسالة. يرجع False إذا كانت مسجّلة من قبل (تكرار)."""
+        with self._lock:
+            if self.is_known(key):
+                return False
+            self._exec(
+                "INSERT INTO items (key, chat_id, msg_id, arrived_at, text_original,"
+                " text_final, status, auto, source_key, source_label)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (key, chat_id, msg_id, now_str(), text_original, text_final, status,
+                 int(auto), source_key, source_label),
+            )
+            return True
+
+    def set_media(self, key: str, path: str) -> None:
+        self._exec("UPDATE items SET media_path = ? WHERE key = ?", (path, key))
+
+    def update_text(self, key: str, text_final: str) -> None:
+        self._exec("UPDATE items SET text_final = ? WHERE key = ?", (text_final, key))
+
+    def mark_sending(self, key: str) -> None:
+        self._exec("UPDATE items SET status = ? WHERE key = ?", (SENDING, key))
+
+    def finish(
+        self,
+        key: str,
+        status: str,
+        posted_msg_id: Optional[int] = None,
+        error: Optional[str] = None,
+    ) -> None:
+        self._exec(
+            "UPDATE items SET status = ?, posted_msg_id = COALESCE(?, posted_msg_id),"
+            " posted_at = ?, error = ? WHERE key = ?",
+            (status, posted_msg_id, now_str(), error, key),
+        )
+
+    def set_status(self, key: str, status: str) -> None:
+        self._exec("UPDATE items SET status = ? WHERE key = ?", (status, key))
+
+    def recover_interrupted(self) -> int:
+        """أي إرسال انقطع (تطبيق انطفأ بالنص) يصير unknown - ما نعيده تلقائياً."""
+        cur = self._exec("UPDATE items SET status = ? WHERE status = ?", (UNKNOWN, SENDING))
+        return cur.rowcount or 0
+
+    def clear_all(self) -> None:
+        self._exec("DELETE FROM items")
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
