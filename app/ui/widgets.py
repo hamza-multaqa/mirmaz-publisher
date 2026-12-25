@@ -80,7 +80,7 @@ class StatusDot(QWidget):
 
     def set_state(self, state: str) -> None:
         self._color = QColor({"online": C["ok"], "offline": C["err"],
-                              "connecting": C["warn"], "error": C["err"]}.get(state, C["muted"]))
+                              "connecting": C["warn"], "catching": C["warn"], "error": C["err"]}.get(state, C["muted"]))
         self.update()
 
     def paintEvent(self, _ev) -> None:

@@ -328,7 +328,7 @@ class MainWindow(QWidget):
         text = {"online": "متصل", "offline": "غير متصل",
                 "connecting": "جاري الاتصال", "need_login": "ما مسجّل دخول",
                 "need_code": "ناطر الكود", "need_password": "ناطر الباسورد",
-                "error": "خطأ"}.get(state, state)
+                "catching": "جاري الجلب", "error": "خطأ"}.get(state, state)
         self.lbl_status.setText(text)
         if detail:
             self.lbl_detail.setText(detail)

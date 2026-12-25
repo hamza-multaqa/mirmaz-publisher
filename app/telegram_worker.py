@@ -15,6 +15,8 @@ from telethon.tl.types import PeerChannel
 
 from .caption import build_caption, rebase_entities
 from .config import Settings, Source
+
+CATCHUP_LIMIT = 50
 from .paths import app_data_dir, session_path
 from .store import FAILED, HELD, SENDING, UNKNOWN, Store
 
@@ -141,6 +143,8 @@ class TelegramWorker(QThread):
         await self._after_login()
         self.sig_state.emit("online", "متصل")
         self._install_handler()
+        if not self._stopping:
+            await self._catch_up()
         if not self._stopping:
             asyncio.ensure_future(self._watchdog())
 
@@ -396,6 +400,46 @@ class TelegramWorker(QThread):
     # ------------------------------------------------------------------
     # الرسائل والنشر
     # ------------------------------------------------------------------
+    async def _catch_up(self) -> None:
+        """يجيب اللي وصل والمكتبة مسكّرة: آخر 50 رسالة لكل مصدر، الأقدم أول."""
+        client = self._client
+        if client is None or not self._sources_by_id:
+            return
+        self.sig_state.emit("catching", "جاري جلب اللي وصل وانت مسكّر…")
+        total = 0
+        for eid, src in list(self._sources_by_id.items()):
+            entity = self._entities.get(eid)
+            if entity is None:
+                continue
+            try:
+                msgs = await client.get_messages(entity, limit=CATCHUP_LIMIT)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("catch-up فشل لـ %s: %s", src.key, exc)
+                continue
+            msgs = list(msgs or [])
+            found = 0
+            for msg in reversed(msgs):  # الأقدم أول
+                try:
+                    if getattr(msg, "out", False):
+                        continue
+                    if not (msg.message or msg.media):
+                        continue
+                    key = "%s:%s" % (msg.chat_id, msg.id)
+                    if self.store.is_known(key):
+                        continue
+                    when = None
+                    if getattr(msg, "date", None):
+                        when = msg.date.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+                    await self._handle_incoming(msg, src, auto_ok=False, arrived_at=when)
+                    found += 1
+                except Exception as exc:  # noqa: BLE001
+                    log.error("catch-up عنصر فشل %s: %s", getattr(msg, "id", "?"), exc)
+            log.info("catch-up %s: فحص %d رسالة، %d جديدة", src.key, len(msgs), found)
+            total += found
+        log.info("catch-up خلص: %d منشور جديد بالانتظار", total)
+        if total:
+            self.sig_state.emit("online", "متصل — وصل %d منشور وانت مسكّر." % total)
+
     def _install_handler(self) -> None:
         if self._client is None or getattr(self, "_handler_on", False):
             return
@@ -414,7 +458,8 @@ class TelegramWorker(QThread):
                 log.error("handler: %s\n%s", exc, traceback.format_exc())
                 self.sig_error.emit(ar_error(exc))
 
-    async def _handle_incoming(self, msg, src: Source) -> None:
+    async def _handle_incoming(self, msg, src: Source, auto_ok: bool = True,
+                               arrived_at: Optional[str] = None) -> None:
         key = "%s:%s" % (msg.chat_id, msg.id)
         if self.store.is_known(key):
             log.info("تكرار متجاهَل %s", key)
@@ -422,10 +467,11 @@ class TelegramWorker(QThread):
         data = await self._prepare(msg, src, save_thumb=True)
         if not data.get("text_final"):
             data["note"] = "الرسالة بدون نص."
-        auto = bool(self.settings.auto_publish) and bool(msg.media)
+        auto = auto_ok and bool(self.settings.auto_publish) and bool(msg.media)
         self.store.add(
             key, int(msg.chat_id), int(msg.id), data["text_original"], data["text_final"],
             status=HELD, auto=auto, source_key=src.key, source_label=src.display(),
+            arrived_at=arrived_at,
         )
         if data.get("media_path"):
             self.store.set_media(key, data["media_path"])

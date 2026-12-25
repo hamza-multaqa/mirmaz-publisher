@@ -119,6 +119,7 @@ class Store:
         auto: bool = False,
         source_key: str = "",
         source_label: str = "",
+        arrived_at: Optional[str] = None,
     ) -> bool:
         """يسجّل الرسالة. يرجع False إذا كانت مسجّلة من قبل (تكرار)."""
         with self._lock:
@@ -128,7 +129,7 @@ class Store:
                 "INSERT INTO items (key, chat_id, msg_id, arrived_at, text_original,"
                 " text_final, status, auto, source_key, source_label)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (key, chat_id, msg_id, now_str(), text_original, text_final, status,
+                (key, chat_id, msg_id, arrived_at or now_str(), text_original, text_final, status,
                  int(auto), source_key, source_label),
             )
             return True
