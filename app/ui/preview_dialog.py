@@ -39,7 +39,7 @@ class PreviewDialog(QDialog):
         top.addWidget(self.chip)
         root.addLayout(top)
 
-        root.addWidget(muted("القناة: " + (self.target_label or "—")))
+        root.addWidget(muted(self.target_label or "—"))
 
         self.img = QLabel()
         self.img.setAlignment(Qt.AlignCenter)

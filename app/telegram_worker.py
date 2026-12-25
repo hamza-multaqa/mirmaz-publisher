@@ -477,6 +477,9 @@ class TelegramWorker(QThread):
         if targets:
             out = []
             for t in targets:
+                if t == "me":
+                    out.append("me")
+                    continue
                 try:
                     out.append(await self._client.get_entity(t))
                 except Exception:
@@ -495,9 +498,11 @@ class TelegramWorker(QThread):
             self.sig_post.emit(result)
             return
 
+        if targets is None and self.settings.send_to_me:
+            targets = ["me"]  # الوجهة الافتراضية: رسائلي المحفوظة، مو القناة
         entities = await self._target_entities(targets)
         if not entities:
-            result["error"] = "ما مختارة قناة نشر."
+            result["error"] = "ما مختارة وجهة نشر."
             self.store.finish(key, FAILED, error=result["error"])
             self.sig_post.emit(result)
             return

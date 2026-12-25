@@ -1,4 +1,4 @@
-# نشر ميرمزان — Mirmaz Publisher
+# ناشر الملتقى — Multaqa Publisher
 
 برنامج ويندوز صغير (Python + PySide6 + Telethon) ياخذ منشورات @Mirmaz_Commercial
 (صورة + كابشن)، يكمّل معرّف تليكرام ورقم واتساب المكتبة، وينشرها بقناة «مكتبة الملتقى / الموصلي».
@@ -19,7 +19,7 @@ python -m venv .venv && .venv\Scripts\activate
 pip install -r requirements.txt
 python -m PyInstaller --noconfirm --clean mirmaz_publisher.spec
 ```
-الناتج: `dist\MirmazPublisher.exe`
+الناتج: `dist\MultaqaPublisher.exe`
 
 ## البنية
 - `app/caption.py` — تعديل النص بشكل جراحي (بس قيمتي المعرّف والرقم)، مع تصحيح مواقع الإيموجي/التهشير (entities).
@@ -28,6 +28,10 @@ python -m PyInstaller --noconfirm --clean mirmaz_publisher.spec
 - `app/config.py` — الإعدادات: المصادر (قائمة)، القناة، المعرّف، الرقم.
 - `app/ui/` — الواجهة (RTL، ألوان المكتبة).
 - `tests/test_caption.py` — 14 اختبار للنص.
+
+## الوجهة
+- الافتراضي «أرسلها إليّ»: المنشور الجاهز يوصل للمستخدم نفسه (الرسائل المحفوظة)، والقناة ما تنلمس.
+- «القناة» تنختار يدوياً من الشاشة الرئيسية أو الإعدادات.
 
 ## الأمان
 - الوضع اليدوي افتراضيًا: ما ينشر شي بدون ضغطة.

@@ -37,6 +37,9 @@ class Settings:
 
     sources: List[Source] = field(default_factory=lambda: [Source(key=DEFAULT_SOURCE)])
 
+    # الوجهة: True = تجي المنشورات للمستخدم نفسه (الرسائل المحفوظة)، False = القناة
+    send_to_me: bool = True
+
     # قناة النشر (حالياً واحدة، والنشر داخلياً يقبل قائمة)
     target_id: int = 0
     target_title: str = ""
@@ -100,6 +103,12 @@ class Settings:
             "username": self.target_username or "",
             "title": self.target_title or "",
         }]
+
+    def destination_label(self) -> str:
+        """نص الوجهة اللي يشوفه المستخدم."""
+        if self.send_to_me:
+            return "أرسلها إليّ"
+        return self.target_label() or "القناة"
 
     def enabled_sources(self) -> List[Source]:
         return [s for s in self.sources if s.enabled and s.key.strip()]

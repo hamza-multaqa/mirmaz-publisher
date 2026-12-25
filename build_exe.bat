@@ -3,7 +3,7 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 echo ============================================
-echo   MirmazPublisher - build the EXE
+echo   MultaqaPublisher - build the EXE
 echo ============================================
 echo.
 where py >nul 2>nul
@@ -26,7 +26,7 @@ python -m PyInstaller --noconfirm --clean mirmaz_publisher.spec
 if errorlevel 1 goto :err
 
 echo.
-echo DONE:  dist\MirmazPublisher.exe
+echo DONE:  dist\MultaqaPublisher.exe
 echo.
 pause
 exit /b 0

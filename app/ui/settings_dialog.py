@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QScrollArea, QWidget,
+                               QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout)
 
 from ..config import DEFAULT_HANDLE, DEFAULT_SOURCE, DEFAULT_WHATSAPP, Settings, Source
+from ..paths import APP_TITLE, APP_VERSION
 from .theme import C
 from .widgets import Separator, ToggleSwitch, button, card, h1, h2, muted
 
@@ -26,7 +27,17 @@ class ChannelDialog(QDialog):
         worker.refresh_channels()
 
     def _build(self) -> None:
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        inner = QWidget()
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+        lay = QVBoxLayout(inner)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(12)
         head = QHBoxLayout()
@@ -85,16 +96,48 @@ class SettingsDialog(QDialog):
         self.worker = worker
         self.setWindowTitle("الإعدادات")
         self.setMinimumSize(520, 700)
-        self.resize(560, 740)
+        self.resize(560, 880)
         self.setLayoutDirection(Qt.RightToLeft)
         self._build()
 
     def _build(self) -> None:
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        inner = QWidget()
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+        lay = QVBoxLayout(inner)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(12)
 
         lay.addWidget(h1("الإعدادات"))
+        c5 = card()
+        v5 = QVBoxLayout(c5)
+        v5.setContentsMargins(16, 12, 16, 12)
+        v5.setSpacing(6)
+        t5 = QLabel("وين يروح المنشور؟")
+        t5.setStyleSheet("font-weight:bold; font-size:14px;")
+        v5.addWidget(t5)
+        r5 = QHBoxLayout()
+        r5.setSpacing(6)
+        self.btn_dest_me = button("أرسلها إليّ", "primary")
+        self.btn_dest_ch = button("القناة", "ghost")
+        self.btn_dest_me.clicked.connect(lambda: self._set_dest(True))
+        self.btn_dest_ch.clicked.connect(lambda: self._set_dest(False))
+        r5.addWidget(self.btn_dest_me)
+        r5.addWidget(self.btn_dest_ch)
+        r5.addStretch(1)
+        v5.addLayout(r5)
+        self.lbl_dest_note = muted("")
+        self.lbl_dest_note.setWordWrap(True)
+        v5.addWidget(self.lbl_dest_note)
+        lay.addWidget(c5)
+        self._apply_dest()
         lay.addWidget(h2("بيانات المكتبة"))
         c1 = card()
         f1 = QFormLayout(c1)
@@ -140,7 +183,7 @@ class SettingsDialog(QDialog):
         v3.addLayout(row)
         v3.addWidget(muted(
             "مطفأ: كل منشور يجي ينتظرك بالبرنامج، تشوفه وتضغط «انشر». "
-            "وإذا شغّلته: أي منشور جديد ينشر بالقناة مباشرة بلا معاينة."
+            "وإذا شغّلته: أي منشور جديد ينشر مباشرة بلا معاينة — للوجهة اللي مختارها فوق."
         ))
         lay.addWidget(c3)
 
@@ -156,6 +199,11 @@ class SettingsDialog(QDialog):
         r1.addWidget(self.sw_start, 0, Qt.AlignTop)
         v4.addLayout(r1)
         lay.addWidget(c4)
+
+        self._apply_dest()
+        ver = muted(APP_TITLE + " " + APP_VERSION)
+        ver.setAlignment(Qt.AlignCenter)
+        lay.addWidget(ver)
 
         lay.addStretch(1)
         foot = QHBoxLayout()
@@ -173,6 +221,25 @@ class SettingsDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         self.btn_save.clicked.connect(self._save)
         self.btn_logout.clicked.connect(self._logout)
+        inner.setMinimumHeight(lay.sizeHint().height() + 20)
+        inner.setMinimumHeight(lay.sizeHint().height() + 20)
+
+    def _apply_dest(self) -> None:
+        me = self.settings.send_to_me
+        self.btn_dest_me.setProperty("role", "primary" if me else "ghost")
+        self.btn_dest_ch.setProperty("role", "ghost" if me else "primary")
+        for b in (self.btn_dest_me, self.btn_dest_ch):
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self.lbl_dest_note.setText(
+            "المنشورات تجي عندك بس (رسائلك المحفوظة) — القناة ما ينلها شي."
+            if me else
+            "راح ينشر بقناة: " + (self.settings.target_label() or "ما مختارة — اختارها من تحت.")
+        )
+
+    def _set_dest(self, to_me: bool) -> None:
+        self.settings.send_to_me = to_me
+        self._apply_dest()
 
     # -- المصادر ---------------------------------------------------------
     def _rebuild_sources(self) -> None:

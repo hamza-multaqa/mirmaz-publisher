@@ -9,7 +9,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 APP_DIR_NAME = "MultaqaPublisher"
-APP_TITLE = "نشر منشورات مرمزان"
+APP_TITLE = "ناشر الملتقى"
+APP_VERSION = "1.1.0"
 
 
 def app_data_dir() -> Path:

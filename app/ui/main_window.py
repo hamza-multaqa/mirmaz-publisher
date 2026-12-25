@@ -101,6 +101,7 @@ class MainWindow(QWidget):
         self.setLayoutDirection(Qt.RightToLeft)
         self._build()
         self._wire()
+        self._apply_dest()
         self.refresh()
 
     # ------------------------------------------------------------------
@@ -110,7 +111,7 @@ class MainWindow(QWidget):
         root.setSpacing(10)
 
         head = QHBoxLayout()
-        head.addWidget(h1("نشر منشورات مرمزان"))
+        head.addWidget(h1(APP_TITLE))
         head.addStretch(1)
         self.btn_settings = button("", "ghost")
         self.btn_settings.setIcon(gear_icon(C["text"]))
@@ -135,6 +136,20 @@ class MainWindow(QWidget):
         sl.addLayout(r)
         self.lbl_detail = muted("—")
         sl.addWidget(self.lbl_detail)
+        drow = QHBoxLayout()
+        drow.setSpacing(6)
+        self.btn_dest_me = button("أرسلها إليّ", "primary")
+        self.btn_dest_ch = button("القناة", "ghost")
+        self.btn_dest_me.setCheckable(True)
+        self.btn_dest_ch.setCheckable(True)
+        drow.addWidget(self.btn_dest_me)
+        drow.addWidget(self.btn_dest_ch)
+        drow.addStretch(1)
+        sl.addLayout(drow)
+        self.lbl_dest = QLabel("")
+        self.lbl_dest.setWordWrap(True)
+        self.lbl_dest.setStyleSheet("font-weight:bold; font-size:13px;")
+        sl.addWidget(self.lbl_dest)
         self.lbl_source = muted("")
         self.lbl_source.hide()
         root.addWidget(status)
@@ -174,12 +189,12 @@ class MainWindow(QWidget):
         self.txt = QPlainTextEdit()
         self.txt.setReadOnly(True)
         self.txt.setLayoutDirection(Qt.RightToLeft)
-        self.txt.setFixedHeight(300)
+        self.txt.setFixedHeight(210)
         body.addWidget(self.txt, 1)
         cl.addLayout(body)
 
         acts = QHBoxLayout()
-        self.btn_publish = button("انشر بالقناة", "primary")
+        self.btn_publish = button("أرسل المنشور إليّ", "primary")
         self.btn_ignore = button("تجاهل", "ghost")
         self.btn_orig = button("النص الأصلي", "ghost")
         acts.addWidget(self.btn_publish, 2)
@@ -241,6 +256,43 @@ class MainWindow(QWidget):
         root.addLayout(foot)
         self._update_footer()
 
+    # -- الوجهة ----------------------------------------------------------
+    def _dest_line(self) -> str:
+        if self.settings.send_to_me:
+            return "الوجهة: أرسلها إليّ — القناة ما تنلمس."
+        return "الوجهة: القناة — " + (self.settings.target_label() or "ما مختارة")
+
+    def _publish_text(self) -> str:
+        return "أرسل المنشور إليّ" if self.settings.send_to_me else "انشر بالقناة"
+
+    def _apply_dest(self) -> None:
+        me = self.settings.send_to_me
+        self.btn_dest_me.setProperty("role", "primary" if me else "ghost")
+        self.btn_dest_ch.setProperty("role", "ghost" if me else "primary")
+        for b in (self.btn_dest_me, self.btn_dest_ch):
+            b.style().unpolish(b)
+            b.style().polish(b)
+        if me:
+            self.lbl_dest.setText(
+                "المنشورات راح تجيك أنت بس (رسائلك المحفوظة). القناة ما ينلها شي."
+            )
+        else:
+            self.lbl_dest.setText(
+                "راح ينشر بقناة: " + (self.settings.target_label() or "ما مختارة قناة بعد.")
+            )
+        self.btn_publish.setText(self._publish_text())
+        self._update_footer()
+
+    def _set_dest(self, to_me: bool) -> None:
+        if not to_me and not self.settings.target_label():
+            self.lbl_detail.setText("ما مختارة قناة — اختارها من الإعدادات أول.")
+            self._open_settings()
+            self._apply_dest()
+            return
+        self.settings.send_to_me = to_me
+        self.settings.save()
+        self._apply_dest()
+
     def _wire(self) -> None:
         w = self.worker
         w.sig_state.connect(self._on_state)
@@ -256,6 +308,8 @@ class MainWindow(QWidget):
         self.btn_ignore.clicked.connect(self._ignore_current)
         self.btn_orig.clicked.connect(self._toggle_orig)
         self.sw_auto.toggled.connect(self._toggle_auto)
+        self.btn_dest_me.clicked.connect(lambda: self._set_dest(True))
+        self.btn_dest_ch.clicked.connect(lambda: self._set_dest(False))
         self._showing_orig = False
 
     # ------------------------------------------------------------------
@@ -263,9 +317,9 @@ class MainWindow(QWidget):
         self.lbl_values.setText(
             "%s  ·  %s" % (self.settings.handle or "—", self.settings.whatsapp or "—")
         )
-        self.lbl_target.setText("القناة: " + (self.settings.target_label() or "ما مختارة"))
+        self.lbl_target.setText(self._dest_line())
         self.lbl_auto.setText(
-            "النشر التلقائي شغّال — كل منشور ينشر لحاله." if self.settings.auto_publish
+            "النشر التلقائي شغّال — كل منشور ينشر لحاله (للوجهة اللي فوق)." if self.settings.auto_publish
             else "النشر التلقائي مطفأ — كل منشور ينتظر ضغطتك."
         )
 
@@ -307,14 +361,16 @@ class MainWindow(QWidget):
         if self.preview is not None and self.preview.isVisible():
             self.preview.on_result(result)
         if result.get("status") == "sent":
-            self.lbl_detail.setText("تم النشر بالقناة ✓")
+            self.lbl_detail.setText(
+                "تم الإرسال إليك ✓" if self.settings.send_to_me else "تم النشر بالقناة ✓"
+            )
         else:
             self.lbl_detail.setText("فشل النشر: " + (result.get("error") or ""))
         self.refresh()
 
     def _on_preview(self, data: dict) -> None:
         self.btn_test.setEnabled(True)
-        dlg = PreviewDialog(data, self.settings.target_label(), self)
+        dlg = PreviewDialog(data, self._dest_line(), self)
         dlg.publish_requested.connect(
             lambda d: self.worker.publish(d["key"], int(d["msg_id"]), manual=True)
         )
@@ -366,7 +422,7 @@ class MainWindow(QWidget):
         if not self._row:
             return
         self.btn_publish.setEnabled(False)
-        self.btn_publish.setText("جاري النشر…")
+        self.btn_publish.setText("جاري الإرسال…")
         self.lbl_detail.setText("ناطر رد تليكرام…")
         self.worker.publish(self._row["key"], int(self._row["msg_id"]), manual=True)
 
@@ -417,7 +473,7 @@ class MainWindow(QWidget):
             )
             self.txt.setPlainText(row.get("text_final") or "")
             self.btn_publish.setEnabled(True)
-            self.btn_publish.setText("انشر بالقناة")
+            self.btn_publish.setText(self._publish_text())
             path = row.get("media_path")
             pm = QPixmap(path) if path else QPixmap()
             if not pm.isNull():
