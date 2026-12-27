@@ -71,7 +71,7 @@ def main() -> int:
 
     def quit_app() -> None:
         worker.stop()
-        worker.wait(3000)
+        worker.wait(8000)
         tray.hide()
         app.quit()
 

@@ -196,6 +196,13 @@ class Store:
     def update_text(self, key: str, text_final: str) -> None:
         self._exec("UPDATE items SET text_final = ?, edited = 1 WHERE key = ?", (text_final, key))
 
+    def replace_from_source(self, key: str, text_original: str, text_final: str) -> None:
+        """نص جديد جاي من المصدر نفسه (تعديل منشور) — مو تعديل المستخدم."""
+        self._exec(
+            "UPDATE items SET text_original = ?, text_final = ?, edited = 0 WHERE key = ?",
+            (text_original, text_final, key),
+        )
+
     def mark_sending(self, key: str) -> None:
         self._exec("UPDATE items SET status = ? WHERE key = ?", (SENDING, key))
 

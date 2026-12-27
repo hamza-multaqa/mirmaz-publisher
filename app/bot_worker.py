@@ -24,7 +24,7 @@ from .store import FAILED, HELD, IGNORED, SENT, Store
 log = logging.getLogger("mirmaz.bot")
 
 CAPTION_LIMIT = 1024          # حد تليكرام لكابشن الصورة
-POLL_TIMEOUT = 10             # ثواني الانتظار بكل long poll
+POLL_TIMEOUT = 5              # ثواني الانتظار بكل long poll
 CATCHUP_ROUNDS = 10           # جولات الجلب عند الفتح
 
 
@@ -295,8 +295,7 @@ class BotWorker(QThread):
             return
         src = self._is_source(chat)
         handle, phone = self.settings.contact_for(src)
-        self.store.update_text(key, build_caption(text, handle, phone))
-        self.store._exec("UPDATE items SET text_original = ?, edited = 0 WHERE key = ?", (text, key))
+        self.store.replace_from_source(key, text, build_caption(text, handle, phone))
         self.sig_item.emit({"key": key, "edited_source": True})
 
     def _on_deleted(self, payload: Dict[str, Any]) -> None:

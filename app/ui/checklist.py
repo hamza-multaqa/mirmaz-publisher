@@ -33,6 +33,7 @@ class ChecklistDialog(QDialog):
         self.setLayoutDirection(Qt.RightToLeft)
         self._build()
         worker.sig_check.connect(self._on_check)
+        self.finished.connect(self._cleanup)
         self._run()
 
     # ------------------------------------------------------------------
@@ -90,6 +91,12 @@ class ChecklistDialog(QDialog):
         root.addLayout(foot)
         self.btn_again.clicked.connect(self._run)
         self.btn_done.clicked.connect(self.accept)
+
+    def _cleanup(self, *_a) -> None:
+        try:
+            self.worker.sig_check.disconnect(self._on_check)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     def _run(self) -> None:

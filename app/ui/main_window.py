@@ -16,8 +16,8 @@ from ..store import FAILED, HELD, IGNORED, SENT, UNKNOWN, Store
 from .checklist import ChecklistDialog
 from .settings_page import SettingsPage
 from .theme import C
-from .widgets import (Chip, Separator, StatusDot, button, card, h1, h2, muted, nav_button,
-                      stat_card, brand, sub)
+from .widgets import (Chip, StatusDot, brand, button, card, h1, h2, muted, nav_button,
+                      stat_card, sub)
 
 STATUS_AR = {
     HELD: ("بالانتظار", "warn"),
@@ -500,6 +500,7 @@ class MainWindow(QWidget):
     def _on_pick(self, item, prev=None) -> None:
         if item is None:
             return
+        self._save_pending_edit()
         key = item.data(Qt.UserRole)
         self._current_key = key
         row = self.store.get(key) or {}
@@ -525,6 +526,15 @@ class MainWindow(QWidget):
         else:
             self.lbl_orig.setText("")
         self.btn_send.setEnabled(row.get("status") != SENT)
+
+    def _save_pending_edit(self) -> None:
+        """إذا عدّل النص وانتقل لمنشور ثاني، التعديل ما يضيع."""
+        row = self._current_row()
+        if not row or self._showing_orig:
+            return
+        text = self.txt_final.toPlainText()
+        if text.strip() and text != (row.get("text_final") or ""):
+            self.store.update_text(row["key"], text)
 
     def _toggle_orig(self) -> None:
         self._showing_orig = not self._showing_orig
