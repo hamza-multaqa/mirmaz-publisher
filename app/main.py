@@ -8,7 +8,7 @@ from PySide6.QtCore import QLockFile, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from app import autostart
+from app import autostart, tls
 from app.bot_worker import BotWorker
 from app.config import Settings
 from app.paths import APP_TITLE, app_data_dir, assets_dir, setup_logging
@@ -28,6 +28,7 @@ def main() -> int:
     app.setLayoutDirection(Qt.RightToLeft)
     app.setQuitOnLastWindowClosed(False)
     log = setup_logging()
+    tls.enable_system_trust()
     apply_theme(app)
 
     icon = QIcon(str(assets_dir() / "icon.png"))

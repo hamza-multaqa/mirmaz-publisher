@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import socket
+import ssl
 import uuid
 from typing import Any, Dict, Optional, Tuple
 from urllib.error import HTTPError, URLError
@@ -27,6 +28,10 @@ class NetworkError(Exception):
     pass
 
 
+class TlsError(NetworkError):
+    """فشل التحقق من شهادة الاتصال (برنامج حماية يعترض HTTPS)."""
+
+
 class BotAPIError(Exception):
     def __init__(self, code: int, description: str):
         super().__init__(description)
@@ -45,10 +50,37 @@ AR_ERRORS = {
 }
 
 
+def _is_tls(exc: Exception) -> bool:
+    """هل السبب شهادة/تشفير، مو انقطاع نت؟"""
+    seen = 0
+    cur: Any = exc
+    while cur is not None and seen < 6:
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            return True
+        text = str(cur).upper()
+        if ("CERTIFICATE_VERIFY_FAILED" in text or "SSLCERTVERIFICATIONERROR" in text
+                or "SELF-SIGNED CERTIFICATE" in text or "CERTIFICATE CHAIN" in text):
+            return True
+        cur = getattr(cur, "reason", None) or getattr(cur, "__cause__", None)
+        seen += 1
+    return False
+
+
+def _tls_error(reason: Any) -> TlsError:
+    return TlsError(str(reason or ""))
+
+
+TLS_MSG = ("ما نگدر نتحقق من شهادة تليكرام — برنامج حماية (Kaspersky أو مثله) يعترض "
+           "الاتصال. أضف البرنامج للاستثناءات أو طفّي «فحص HTTPS»، وجرّب مرة ثانية.")
+NET_MSG = "ما وصلنا لتليكرام. تأكد من النت (أو من برنامج الحماية) وجرّب مرة ثانية."
+
+
 def ar_error(exc: Exception) -> str:
     """رسالة عربية مفهومة لأي خطأ يطلع من Bot API."""
+    if _is_tls(exc):
+        return TLS_MSG
     if isinstance(exc, NetworkError):
-        return "ماكو اتصال بالإنترنت. تأكد من النت وجرّب مرة ثانية."
+        return NET_MSG
     if isinstance(exc, BotAPIError):
         d = (exc.description or "").lower()
         if exc.code == 401 or "unauthorized" in d:
@@ -133,8 +165,14 @@ class BotAPI:
                 raise BotAPIError(exc.code, self._clean(raw[:200].decode("utf-8", "replace")))
         except (URLError, socket.timeout, TimeoutError) as exc:
             reason = getattr(exc, "reason", exc)
+            if _is_tls(exc) or _is_tls(reason):
+                raise _tls_error(reason)
             raise NetworkError(self._clean(str(reason)))
+        except ssl.SSLError as exc:
+            raise _tls_error(exc)
         except OSError as exc:
+            if _is_tls(exc):
+                raise _tls_error(exc)
             raise NetworkError(self._clean(str(exc)))
 
     # -- نداءات -----------------------------------------------------------
@@ -201,7 +239,10 @@ class BotAPI:
         except HTTPError as exc:
             raise BotAPIError(exc.code, "ما نزلت الصورة من تليكرام.")
         except (URLError, socket.timeout, TimeoutError, OSError) as exc:
-            raise NetworkError(self._clean(str(getattr(exc, "reason", exc))))
+            reason = getattr(exc, "reason", exc)
+            if _is_tls(exc) or _is_tls(reason):
+                raise _tls_error(reason)
+            raise NetworkError(self._clean(str(reason)))
         if len(data) > max_bytes:
             raise BotAPIError(0, "الصورة أكبر من 20 ميغا، تليكرام ما يسمح للبوت ينزلها.")
         return data
