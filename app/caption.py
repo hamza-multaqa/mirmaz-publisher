@@ -115,8 +115,8 @@ def _line_spans(text: str) -> List[Tuple[int, int]]:
     return spans
 
 
-def _label_hit(text: str, ls: int, le: int, pattern: re.Pattern) -> Optional[Tuple[int, int]]:
-    """يرجع (نهاية اللابل الأصلية، بداية القيمة الأصلية) أو None."""
+def _label_hit(text: str, ls: int, le: int, pattern: re.Pattern):
+    """يرجع (نهاية اللابل الأصلية، بداية القيمة الأصلية، باقي السطر) أو None."""
     view, idx = _normalized_view(text, ls, le)
     m = pattern.search(view)
     if not m:
@@ -130,7 +130,22 @@ def _label_hit(text: str, ls: int, le: int, pattern: re.Pattern) -> Optional[Tup
         p += 1
     else:
         p = label_end
-    return label_end, p
+    return label_end, p, text[p:le]
+
+
+def _find_labels(text: str, spans):
+    """يدوّر اللابلين بأي مكان بالنص (مو بس بالنهاية)، وممكن يكونوا بنفس السطر."""
+    tg = wa = None
+    for (ls, le) in spans:
+        if tg is None:
+            hit = _label_hit(text, ls, le, _RE_TG)
+            if hit:
+                tg = (ls, le, hit)
+        if wa is None:
+            hit = _label_hit(text, ls, le, _RE_WA)
+            if hit:
+                wa = (ls, le, hit)
+    return tg, wa
 
 
 def _find_head(text: str, spans) -> Optional[int]:
@@ -178,6 +193,32 @@ def _nl(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 
 
+_RE_HANDLE_VALUE = re.compile(r"^@?[A-Za-z0-9_.]{3,}")
+_RE_PHONE_VALUE = re.compile(r"^\+?[0-9][0-9 \t\-()]{4,}[0-9]")
+
+
+def _value_span(text: str, ls: int, le: int, hit, kind: str = "handle") -> Tuple[int, int]:
+    """وين نكتب القيمة بالضبط.
+
+    - سطر فاضي ورا اللابل → نكتب مكانه.
+    - ورا اللابل قيمة قديمة (معرّف أو رقم) → نبدّل القيمة وحدها.
+    - ورا اللابل نص ثاني (جملة، إيموجي، لابل ثاني) → نضيف بعد النقطتين وما نمسح شي.
+    """
+    _label_end, p, rest = hit
+    stripped = rest.lstrip()
+    lead = len(rest) - len(stripped)
+    if not stripped:
+        return p, le
+    pattern = _RE_HANDLE_VALUE if kind == "handle" else _RE_PHONE_VALUE
+    m = pattern.match(stripped)
+    if m:
+        view, _idx = _normalized_view(stripped[: m.end()], 0, m.end())
+        if not (_RE_TG.search(view) or _RE_WA.search(view)):
+            start = p + lead
+            return start, start + m.end()
+    return p, p
+
+
 def _compute_edits(text: str, handle: str, phone: str,
                    block_text: str = "") -> List[_Edit]:
     """كل التعديلات المطلوبة على النص (تُستخدم للنص والتنسيقات سوية).
@@ -188,27 +229,24 @@ def _compute_edits(text: str, handle: str, phone: str,
     phone = norm_phone(phone)
     spans = _line_spans(text)
     edits: List[_Edit] = []
-    tg = wa = None
-    for (ls, le) in spans:
-        if tg is None:
-            hit = _label_hit(text, ls, le, _RE_TG)
-            if hit:
-                tg = (ls, le, hit[1])
-                continue
-        if wa is None:
-            hit = _label_hit(text, ls, le, _RE_WA)
-            if hit:
-                wa = (ls, le, hit[1])
+    tg, wa = _find_labels(text, spans)
 
     nl = _nl(text)
     if tg and handle:
-        edits.append(_Edit(tg[2], tg[1], " " + handle))
+        ls, le, hit = tg
+        start, end = _value_span(text, ls, le, hit, "handle")
+        edits.append(_Edit(start, end, _sep(text, start) + handle))
     if wa and phone:
-        edits.append(_Edit(wa[2], wa[1], " " + phone))
+        ls, le, hit = wa
+        start, end = _value_span(text, ls, le, hit, "phone")
+        edits.append(_Edit(start, end, _sep(text, start) + phone))
+    # سطر ناقص: نضيفه جنب أخوه
     if tg and not wa and phone:
-        edits.append(_Edit(tg[1], tg[1], nl + WA_LABEL + " " + phone))
+        ls, le, _hit = tg
+        edits.append(_Edit(le, le, nl + WA_LABEL + " " + phone))
     if wa and not tg and handle:
-        edits.append(_Edit(wa[0], wa[0], TG_LABEL + " " + handle + nl))
+        ls, le, _hit = wa
+        edits.append(_Edit(ls, ls, TG_LABEL + " " + handle + nl))
     if tg or wa:
         return edits
 
@@ -217,7 +255,7 @@ def _compute_edits(text: str, handle: str, phone: str,
     block = block_text or ""
     if block:
         if head_at is not None:
-            first, _sep, rest = block.partition("\n")
+            first, _mid, rest = block.partition("\n")
             view, _idx = _normalized_view(first, 0, len(first))
             if _RE_HEAD.search(view):
                 block = rest          # العنوان موجود أصلاً، ما نكرره
@@ -278,12 +316,8 @@ def compose_ex(text: str, handle: str, phone: str, block: str = "",
     if not handle and not phone:
         return text, "untouched"
     spans = _line_spans(text)
-    has_labels = False
-    for (ls, le) in spans:
-        if _label_hit(text, ls, le, _RE_TG) or _label_hit(text, ls, le, _RE_WA):
-            has_labels = True
-            break
-    if has_labels:
+    tg, wa = _find_labels(text, spans)
+    if tg or wa:
         return _apply(text, _compute_edits(text, handle, phone)), "fill", ""
     body = render_block(block or DEFAULT_BLOCK, handle, phone) if append_block else ""
     if not body:

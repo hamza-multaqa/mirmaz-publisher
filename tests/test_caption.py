@@ -225,5 +225,47 @@ class TestCompose(unittest.TestCase):
         self.assertIn("{phone}", DEFAULT_BLOCK)
 
 
+
+class TestLabelsAnywhere(unittest.TestCase):
+    """اللابلين ينلگون بأي مكان، وما يبلعون نص وراهم."""
+
+    def test_labels_in_middle_of_caption(self):
+        src = ("📱 معرّف تليكرام المكتبة:\n📱 رقم واتساب المكتبة:\n\n"
+               "عرض خاص: خصم 20% على الملازم\nينتهي 31/12")
+        out = build_caption(src, H, P)
+        self.assertTrue(out.startswith(
+            "📱 معرّف تليكرام المكتبة: @mlq_tb\n📱 رقم واتساب المكتبة: 07721355700"))
+        self.assertTrue(out.endswith("عرض خاص: خصم 20% على الملازم\nينتهي 31/12"))
+
+    def test_old_value_with_trailing_text_keeps_the_text(self):
+        src = "📱 معرّف تليكرام المكتبة: @old_shop — للاستفسار راسلنا على الرقم"
+        out = build_caption(src, H, P)
+        self.assertIn("@mlq_tb — للاستفسار راسلنا على الرقم", out)
+        self.assertNotIn("@old_shop", out)
+
+    def test_sentence_after_label_is_not_swallowed(self):
+        src = "📱 معرّف تليكرام المكتبة: تابعونا للمزيد"
+        out = build_caption(src, H, P)
+        self.assertIn("📱 معرّف تليكرام المكتبة: @mlq_tb تابعونا للمزيد", out)
+
+    def test_both_labels_on_one_line(self):
+        src = "📱 معرّف تليكرام المكتبة: 📱 رقم واتساب المكتبة:"
+        out = build_caption(src, H, P)
+        self.assertIn("@mlq_tb", out)
+        self.assertIn("07721355700", out)
+        self.assertEqual(out.count("رقم واتساب المكتبة"), 1)
+
+    def test_phone_with_spaces_replaced_whole(self):
+        src = "رقم واتساب المكتبة: 0770 000 0000"
+        out = build_caption(src, H, P)
+        self.assertIn("رقم واتساب المكتبة: 07721355700", out)
+        self.assertNotIn("0770 000", out)
+
+    def test_label_without_value_gets_value(self):
+        src = "معرّف تليكرام المكتبة:"
+        out = build_caption(src, H, P)
+        self.assertTrue(out.startswith("معرّف تليكرام المكتبة: @mlq_tb"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
