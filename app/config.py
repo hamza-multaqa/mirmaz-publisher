@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -13,13 +14,17 @@ from .paths import config_path
 DEFAULT_SOURCE = "@Mirmaz_Commercial"
 DEFAULT_HANDLE = "@mlq_tb"
 DEFAULT_WHATSAPP = "07721355700"
+# قناة المكتبة العامة (مكتبة الملتقى / الموصل)
+DEFAULT_CHANNEL = "@m_almultaqa"
+
+_LOCK = threading.RLock()
 
 
 @dataclass
 class Source:
-    """حساب مصدر (منصة) ينزل منها المنشورات."""
+    """حساب مصدر (منصة) تنزل منه المنشورات."""
 
-    key: str = ""                 # @username أو id
+    key: str = ""                 # @username أو id رقمي
     label: str = ""               # اسم للعرض
     enabled: bool = True
     handle: str = ""              # اختياري: معرّف خاص بهذا المصدر
@@ -31,19 +36,22 @@ class Source:
 
 @dataclass
 class Settings:
-    api_id: int = 0
-    api_hash: str = ""
-    phone: str = ""
+    # توكن البوت (محلي فقط، ما ينكتب باللوق ولا يطلع بأي رسالة)
+    bot_token: str = ""
+
+    # الربط بحساب المستخدم (يوصل من تليكرام نفسه، مو من المستخدم)
+    business_connection_id: str = ""
+    user_chat_id: int = 0
+    connection_enabled: bool = False
+    bot_username: str = ""
 
     sources: List[Source] = field(default_factory=lambda: [Source(key=DEFAULT_SOURCE)])
 
-    # الوجهة: True = تجي المنشورات للمستخدم نفسه (الرسائل المحفوظة)، False = القناة
+    # الوجهة: True = تجي المنشورات للمستخدم نفسه، False = القناة
     send_to_me: bool = True
 
-    # قناة النشر (حالياً واحدة، والنشر داخلياً يقبل قائمة)
-    target_id: int = 0
+    target_channel: str = DEFAULT_CHANNEL      # @username أو -100xxxx
     target_title: str = ""
-    target_username: str = ""
 
     handle: str = DEFAULT_HANDLE
     whatsapp: str = DEFAULT_WHATSAPP
@@ -64,14 +72,29 @@ class Settings:
             data = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             return cls()
+        if not isinstance(data, dict):
+            return cls()
         raw_sources = data.pop("sources", None)
         if raw_sources is None:
             old = data.pop("source", None)
             raw_sources = [{"key": old}] if old else []
-        known = {f for f in cls().__dataclass_fields__}  # type: ignore[attr-defined]
+        # ترحيل من نسخة Telethon القديمة (api_id/api_hash/phone انشالت)
+        old_channel_user = str(data.pop("target_username", "") or "")
+        data.pop("api_id", None)
+        data.pop("api_hash", None)
+        data.pop("phone", None)
+        data.pop("target_id", None)
+        known = set(cls().dataclass_fields)  # type: ignore[attr-defined]
         obj = cls(**{k: v for k, v in data.items() if k in known})
+        if not obj.target_channel:
+            # معرّف الحساب الشخصي (@mlq_tb) مو قناة — ما نستعمله كوجهة
+            obj.target_channel = (
+                ("@" + old_channel_user.lstrip("@"))
+                if old_channel_user and old_channel_user.lstrip("@").lower() != "mlq_tb"
+                else DEFAULT_CHANNEL
+            )
         obj.sources = [
-            Source(**{k: v for k, v in s.items() if k in Source.__dataclass_fields__})
+            Source(**{k: v for k, v in s.items() if k in Source.dataclass_fields})
             for s in raw_sources
             if isinstance(s, dict) and s.get("key")
         ] or [Source(key=DEFAULT_SOURCE)]
@@ -79,39 +102,43 @@ class Settings:
 
     def save(self, path: Path | None = None) -> None:
         p = path or config_path()
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        os.replace(tmp, p)
+        with _LOCK:
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            os.replace(tmp, p)
 
     # -- مساعدات ----------------------------------------------------------
-    def has_credentials(self) -> bool:
-        return bool(self.api_id and self.api_hash)
+    def has_bot(self) -> bool:
+        return bool(self.bot_token.strip())
+
+    def has_connection(self) -> bool:
+        return bool(self.business_connection_id) and bool(self.connection_enabled)
+
+    def channel_clean(self) -> str:
+        v = (self.target_channel or "").strip()
+        if v.startswith("https://t.me/"):
+            v = "@" + v[len("https://t.me/"):].strip("/")
+        elif v.startswith("t.me/"):
+            v = "@" + v[len("t.me/"):].strip("/")
+        if v and not v.startswith("@") and not v.startswith("-") and not v.lstrip("-").isdigit():
+            v = "@" + v
+        return v
 
     def target_label(self) -> str:
-        return self.target_title or self.target_username or (
-            str(self.target_id) if self.target_id else ""
-        )
-
-    def targets(self) -> List[Dict[str, Any]]:
-        """قنوات النشر. حالياً واحدة، والبنية تقبل أكثر."""
-        if not (self.target_id or self.target_username):
-            return []
-        return [{
-            "id": int(self.target_id or 0),
-            "username": self.target_username or "",
-            "title": self.target_title or "",
-        }]
+        return self.target_title or self.channel_clean() or "ما مختارة"
 
     def destination_label(self) -> str:
-        """نص الوجهة اللي يشوفه المستخدم."""
         if self.send_to_me:
             return "أرسلها إليّ"
-        return self.target_label() or "القناة"
+        return self.target_label()
 
     def enabled_sources(self) -> List[Source]:
         return [s for s in self.sources if s.enabled and s.key.strip()]
+
+    def source_keys(self) -> List[str]:
+        return [s.key.strip().lstrip("@").lower() for s in self.enabled_sources()]
 
     def contact_for(self, src: Optional[Source]) -> tuple[str, str]:
         """المعرّف والرقم المستخدمين لهذا المصدر (وإذا ما عنده، العام)."""

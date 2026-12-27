@@ -36,7 +36,21 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
 CREATE INDEX IF NOT EXISTS idx_items_arrived ON items(arrived_at);
+CREATE TABLE IF NOT EXISTS kv (
+    k TEXT PRIMARY KEY,
+    v TEXT
+);
 """
+
+_NEW_COLUMNS = (
+    ("media_path", "TEXT"),
+    ("source_key", "TEXT"),
+    ("source_label", "TEXT"),
+    ("update_id", "INTEGER"),
+    ("file_id", "TEXT"),
+    ("entities", "TEXT"),
+    ("edited", "INTEGER DEFAULT 0"),
+)
 
 
 def now_str() -> str:
@@ -51,11 +65,15 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(_SCHEMA)
-            for col in ("media_path", "source_key", "source_label"):
+            for col, ctype in _NEW_COLUMNS:
                 try:
-                    self._conn.execute("ALTER TABLE items ADD COLUMN %s TEXT" % col)
+                    self._conn.execute("ALTER TABLE items ADD COLUMN %s %s" % (col, ctype))
                 except Exception:
                     pass
+            self._conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_items_update "
+                "ON items(update_id) WHERE update_id IS NOT NULL"
+            )
             self._conn.commit()
 
     # -- داخلي -----------------------------------------------------------
@@ -65,21 +83,35 @@ class Store:
             self._conn.commit()
             return cur
 
+    def _one(self, sql: str, args=()) -> Optional[Dict]:
+        with self._lock:
+            row = self._conn.execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+    # -- kv ---------------------------------------------------------------
+    def kv_get(self, key: str, default: str = "") -> str:
+        row = self._one("SELECT v FROM kv WHERE k = ?", (key,))
+        return row["v"] if row else default
+
+    def kv_set(self, key: str, value) -> None:
+        self._exec("INSERT OR REPLACE INTO kv(k, v) VALUES(?, ?)", (key, str(value)))
+
     # -- الاستعلام --------------------------------------------------------
     def is_known(self, key: str) -> bool:
-        with self._lock:
-            row = self._conn.execute("SELECT 1 FROM items WHERE key = ?", (key,)).fetchone()
-        return row is not None
+        return self._one("SELECT 1 AS x FROM items WHERE key = ?", (key,)) is not None
+
+    def has_update(self, update_id: Optional[int]) -> bool:
+        if not update_id:
+            return False
+        return self._one("SELECT 1 AS x FROM items WHERE update_id = ?", (int(update_id),)) is not None
 
     def get(self, key: str) -> Optional[Dict]:
-        with self._lock:
-            row = self._conn.execute("SELECT * FROM items WHERE key = ?", (key,)).fetchone()
-        return dict(row) if row else None
+        return self._one("SELECT * FROM items WHERE key = ?", (key,))
 
     def items(self, limit: int = 300) -> List[Dict]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM items ORDER BY arrived_at DESC, msg_id DESC LIMIT ?", (limit,)
+                "SELECT * FROM items ORDER BY arrived_at DESC, rowid DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -87,25 +119,36 @@ class Store:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM items WHERE status IN (?,?,?) "
-                "ORDER BY arrived_at DESC, msg_id DESC LIMIT 100",
+                "ORDER BY arrived_at DESC, rowid DESC LIMIT 100",
                 (HELD, FAILED, UNKNOWN),
             ).fetchall()
         return [dict(r) for r in rows]
 
     def count_pending(self) -> int:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT COUNT(*) AS c FROM items WHERE status IN (?,?,?)",
-                (HELD, FAILED, UNKNOWN),
-            ).fetchone()
+        row = self._one(
+            "SELECT COUNT(*) AS c FROM items WHERE status IN (?,?,?)",
+            (HELD, FAILED, UNKNOWN),
+        )
         return int(row["c"]) if row else 0
 
     def last_sent(self) -> Optional[Dict]:
+        return self._one(
+            "SELECT * FROM items WHERE status = ? ORDER BY posted_at DESC LIMIT 1", (SENT,)
+        )
+
+    def stats(self) -> Dict[str, int]:
+        out = {HELD: 0, SENT: 0, FAILED: 0, IGNORED: 0, UNKNOWN: 0, SENDING: 0}
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM items WHERE status = ? ORDER BY posted_at DESC LIMIT 1", (SENT,)
-            ).fetchone()
-        return dict(row) if row else None
+            for row in self._conn.execute("SELECT status, COUNT(*) AS c FROM items GROUP BY status"):
+                out[str(row["status"])] = int(row["c"])
+        return out
+
+    def count_today(self) -> int:
+        today = datetime.now().strftime("%Y-%m-%d")
+        row = self._one(
+            "SELECT COUNT(*) AS c FROM items WHERE arrived_at LIKE ?", (today + "%",)
+        )
+        return int(row["c"]) if row else 0
 
     # -- الكتابة ----------------------------------------------------------
     def add(
@@ -120,25 +163,38 @@ class Store:
         source_key: str = "",
         source_label: str = "",
         arrived_at: Optional[str] = None,
+        update_id: Optional[int] = None,
+        file_id: str = "",
+        entities: str = "",
     ) -> bool:
         """يسجّل الرسالة. يرجع False إذا كانت مسجّلة من قبل (تكرار)."""
         with self._lock:
             if self.is_known(key):
                 return False
-            self._exec(
-                "INSERT INTO items (key, chat_id, msg_id, arrived_at, text_original,"
-                " text_final, status, auto, source_key, source_label)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (key, chat_id, msg_id, arrived_at or now_str(), text_original, text_final, status,
-                 int(auto), source_key, source_label),
-            )
+            if update_id and self.has_update(update_id):
+                return False
+            try:
+                self._exec(
+                    "INSERT INTO items (key, chat_id, msg_id, arrived_at, text_original,"
+                    " text_final, status, auto, source_key, source_label, update_id,"
+                    " file_id, entities)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (key, chat_id, msg_id, arrived_at or now_str(), text_original,
+                     text_final, status, int(auto), source_key, source_label,
+                     int(update_id) if update_id else None, file_id or "", entities or ""),
+                )
+            except sqlite3.IntegrityError:
+                return False
             return True
 
     def set_media(self, key: str, path: str) -> None:
         self._exec("UPDATE items SET media_path = ? WHERE key = ?", (path, key))
 
+    def set_file_id(self, key: str, file_id: str) -> None:
+        self._exec("UPDATE items SET file_id = ? WHERE key = ?", (file_id or "", key))
+
     def update_text(self, key: str, text_final: str) -> None:
-        self._exec("UPDATE items SET text_final = ? WHERE key = ?", (text_final, key))
+        self._exec("UPDATE items SET text_final = ?, edited = 1 WHERE key = ?", (text_final, key))
 
     def mark_sending(self, key: str) -> None:
         self._exec("UPDATE items SET status = ? WHERE key = ?", (SENDING, key))
@@ -156,8 +212,8 @@ class Store:
             (status, posted_msg_id, now_str(), error, key),
         )
 
-    def set_status(self, key: str, status: str) -> None:
-        self._exec("UPDATE items SET status = ? WHERE key = ?", (status, key))
+    def set_status(self, key: str, status: str, error: Optional[str] = None) -> None:
+        self._exec("UPDATE items SET status = ?, error = ? WHERE key = ?", (status, error, key))
 
     def recover_interrupted(self) -> int:
         """أي إرسال انقطع (تطبيق انطفأ بالنص) يصير unknown - ما نعيده تلقائياً."""

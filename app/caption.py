@@ -233,31 +233,75 @@ def build_caption(text: str, handle: str, phone: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# إعادة تثبيت تنسيقات تليكرام (bold / link / ...) على النص الجديد
+# إعادة تثبيت تنسيقات تليكرام على النص الجديد
 # ---------------------------------------------------------------------------
+# Bot API يقيس الإزاحات بـUTF-16، وبايثون يقيسها بحروف Unicode.
+# (الإيموجي الوحدة الواحدة عنده حرفين بـUTF-16، فبلا هذا التحويل تنزاح التنسيقات.)
+
+
+def _u16_len(ch: str) -> int:
+    return 2 if ord(ch) > 0xFFFF else 1
+
+
+def _u16_map(text: str):
+    """خريطة: كل وحدة UTF-16 → موقعها بحروف بايثون (والنهاية زايدة وحدة)."""
+    out = []
+    for i, ch in enumerate(text):
+        for _ in range(_u16_len(ch)):
+            out.append(i)
+    out.append(len(text))
+    return out
+
+
+def u16_to_py(text: str, off: int) -> int:
+    if off <= 0:
+        return 0
+    m = _u16_map(text)
+    return m[off] if off < len(m) else len(text)
+
+
+def py_to_u16(text: str, idx: int) -> int:
+    if idx <= 0:
+        return 0
+    return sum(_u16_len(ch) for ch in text[:idx])
+
 
 def rebase_entities(entities, original: str, new_text: str, handle: str, phone: str):
-    """يرجع (entities الجديدة) بعد إزاحة مواقعها حسب النص الجديد."""
+    """يرجع entities بصيغة Bot API بعد ما تزيح مواقعها على النص الجديد."""
     if not entities:
-        return None
-    # نعيد بناء نفس التعديلات لمقارنة المواقع
+        return []
     edits = _compute_edits(original, handle, phone)
     out = []
     for ent in entities:
-        o = _map_pos(ent.offset, edits, False)
-        e = _map_pos(ent.offset + ent.length, edits, True)
-        if e <= o:
+        if not isinstance(ent, dict):
             continue
-        try:
-            clone = ent.__class__(**{**ent.to_dict(), "offset": o, "length": e - o})
-            clone.to_dict().pop("_", None)
-        except Exception:
-            try:
-                import copy as _copy
-                clone = _copy.copy(ent)
-                clone.offset = o
-                clone.length = e - o
-            except Exception:
-                continue
-        out.append(clone)
-    return out or None
+        raw_off = int(ent.get("offset") or 0)
+        raw_len = int(ent.get("length") or 0)
+        if raw_len <= 0:
+            continue
+        start = u16_to_py(original, raw_off)
+        end = u16_to_py(original, raw_off + raw_len)
+        if end <= start:
+            continue
+        ns = _map_pos(start, edits, False)
+        ne = _map_pos(end, edits, True)
+        if ne <= ns:
+            continue
+        off = py_to_u16(new_text, ns)
+        length = py_to_u16(new_text, ne) - off
+        if length <= 0:
+            continue
+        item = dict(ent)
+        item["offset"] = off
+        item["length"] = length
+        out.append(item)
+    return out
+
+
+def entities_len(text: str, entities) -> int:
+    """أبعد نقطة يلمسها أي تنسيق (بـUTF-16) — نستعملها للتأكد إنها داخل النص."""
+    end = 0
+    for ent in entities or []:
+        if isinstance(ent, dict):
+            end = max(end, int(ent.get("offset") or 0) + int(ent.get("length") or 0))
+    return end

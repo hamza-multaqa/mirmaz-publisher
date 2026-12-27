@@ -1,22 +1,23 @@
 # -*- coding: utf-8 -*-
-"""النافذة الرئيسية: الحالة + المنشور اللي ينتظر + السجل."""
+"""النافذة الرئيسية: شريط جانبي + لوحة تحكم + المنشورات الواردة + السجل."""
 from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit,
-                               QScrollArea, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
+                               QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea,
+                               QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from ..config import Settings
-from ..paths import APP_TITLE
+from ..paths import APP_TITLE, APP_VERSION, assets_dir
 from ..store import FAILED, HELD, IGNORED, SENT, UNKNOWN, Store
-from .icons import gear_icon
-from .preview_dialog import PreviewDialog
-from .settings_dialog import SettingsDialog
+from .checklist import ChecklistDialog
+from .settings_page import SettingsPage
 from .theme import C
-from .widgets import (Chip, Separator, StatusDot, ToggleSwitch, button, card, h1, h2, muted)
+from .widgets import (Chip, Separator, StatusDot, button, card, h1, h2, muted, nav_button,
+                      stat_card, brand, sub)
 
 STATUS_AR = {
     HELD: ("بالانتظار", "warn"),
@@ -27,8 +28,10 @@ STATUS_AR = {
     "sending": ("جاري النشر", "accent"),
 }
 
+NAV = ("لوحة التحكم", "المنشورات الواردة", "السجل", "الإعدادات")
 
-def _short(text: str, n: int = 150) -> str:
+
+def _short(text: str, n: int = 160) -> str:
     t = " ".join((text or "").split())
     if len(t) <= n:
         return t
@@ -50,7 +53,7 @@ class ItemDialog(QDialog):
     def __init__(self, row: dict, parent=None):
         super().__init__(parent)
         self.setWindowTitle("تفاصيل المنشور")
-        self.setMinimumSize(520, 680)
+        self.setMinimumSize(560, 700)
         self.setLayoutDirection(Qt.RightToLeft)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
@@ -71,16 +74,16 @@ class ItemDialog(QDialog):
             img.setAlignment(Qt.AlignCenter)
             pm = QPixmap(path)
             if not pm.isNull():
-                img.setPixmap(pm.scaled(470, 280, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                img.setPixmap(pm.scaled(500, 300, Qt.KeepAspectRatio, Qt.SmoothTransformation))
                 lay.addWidget(img)
         txt = QPlainTextEdit()
         txt.setReadOnly(True)
         txt.setPlainText(row.get("text_final") or "")
         lay.addWidget(txt, 1)
-        b = button("سكّر", "primary")
-        b.clicked.connect(self.accept)
         rowb = QHBoxLayout()
         rowb.addStretch(1)
+        b = button("سكّر", "primary")
+        b.clicked.connect(self.accept)
         rowb.addWidget(b)
         lay.addLayout(rowb)
 
@@ -91,179 +94,385 @@ class MainWindow(QWidget):
         self.settings = settings
         self.store = store
         self.worker = worker
-        self.preview = None
-        self._row = None
+        self._current_key = None
         self._me = ""
-        self._source_name = ""
+        self._channel = ""
+        self._detail = ""
+        self._checklist = None
         self.setWindowTitle(APP_TITLE)
-        self.setMinimumSize(540, 760)
-        self.resize(560, 800)
+        self.setMinimumSize(940, 640)
+        self.resize(1040, 720)
         self.setLayoutDirection(Qt.RightToLeft)
         self._build()
         self._wire()
-        self._apply_dest()
         self.refresh()
 
     # ------------------------------------------------------------------
+    # البناء
+    # ------------------------------------------------------------------
     def _build(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 12)
-        root.setSpacing(10)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(14)
+        root.addWidget(self._build_rail())
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_dashboard())
+        self.stack.addWidget(self._build_incoming())
+        self.stack.addWidget(self._build_history())
+        self.settings_page = SettingsPage(
+            self.settings, self.worker, on_saved=self._on_settings_saved,
+            on_check=self.open_checklist,
+        )
+        self.stack.addWidget(self.settings_page)
+        root.addWidget(self.stack, 1)
+        self._set_page(0)
+
+    def _build_rail(self) -> QWidget:
+        rail = QFrame()
+        rail.setProperty("role", "rail")
+        rail.setFixedWidth(226)
+        rl = QVBoxLayout(rail)
+        rl.setContentsMargins(14, 16, 14, 14)
+        rl.setSpacing(6)
+
+        logo = QLabel()
+        pm = QPixmap(str(assets_dir() / "logo.png"))
+        if not pm.isNull():
+            logo.setPixmap(pm.scaled(56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        logo.setAlignment(Qt.AlignCenter)
+        rl.addWidget(logo)
+        t = brand(APP_TITLE)
+        t.setAlignment(Qt.AlignCenter)
+        rl.addWidget(t)
+        s = sub("MULTAQA PUBLISHER")
+        s.setAlignment(Qt.AlignCenter)
+        rl.addWidget(s)
+        rl.addSpacing(14)
+
+        self.nav = []
+        for i, label in enumerate(NAV):
+            b = nav_button(label)
+            b.clicked.connect(lambda _=False, idx=i: self._set_page(idx))
+            rl.addWidget(b)
+            self.nav.append(b)
+        rl.addStretch(1)
+
+        box = QFrame()
+        box.setProperty("role", "soft")
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(12, 10, 12, 10)
+        bl.setSpacing(5)
+        row = QHBoxLayout()
+        self.dot = StatusDot()
+        row.addWidget(self.dot)
+        self.lbl_rail_status = QLabel("غير متصل")
+        self.lbl_rail_status.setStyleSheet("font-weight:bold; font-size:13px;")
+        row.addWidget(self.lbl_rail_status, 1)
+        bl.addLayout(row)
+        self.lbl_rail_detail = muted("—")
+        bl.addWidget(self.lbl_rail_detail)
+        rl.addWidget(box)
+        ver = muted(APP_VERSION)
+        ver.setAlignment(Qt.AlignCenter)
+        rl.addWidget(ver)
+        return rail
+
+    def _build_dashboard(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
 
         head = QHBoxLayout()
-        head.addWidget(h1(APP_TITLE))
+        head.setContentsMargins(0, 2, 0, 0)
+        head.addWidget(h1("لوحة التحكم"))
         head.addStretch(1)
-        self.btn_settings = button("", "ghost")
-        self.btn_settings.setIcon(gear_icon(C["text"]))
-        self.btn_settings.setFixedWidth(44)
-        self.btn_settings.setToolTip("الإعدادات")
-        head.addWidget(self.btn_settings)
-        root.addLayout(head)
+        self.chip_pending = Chip("ماكو شي بالانتظار", "muted")
+        head.addWidget(self.chip_pending, 0, Qt.AlignTop)
+        lay.addLayout(head)
 
-        status = card()
+        status = card(shadow=False)
         sl = QVBoxLayout(status)
         sl.setContentsMargins(16, 13, 16, 13)
         sl.setSpacing(6)
-        r = QHBoxLayout()
-        self.dot = StatusDot()
-        r.addWidget(self.dot)
-        self.lbl_status = QLabel("غير متصل")
-        self.lbl_status.setStyleSheet("font-weight:bold; font-size:14px;")
-        r.addWidget(self.lbl_status)
-        r.addStretch(1)
-        self.chip_pending = Chip("ماكو شي بالانتظار", "muted")
-        r.addWidget(self.chip_pending)
-        sl.addLayout(r)
-        self.lbl_detail = muted("—")
-        sl.addWidget(self.lbl_detail)
+        row = QHBoxLayout()
+        self.dot_dash = StatusDot()
+        row.addWidget(self.dot_dash)
+        self.lbl_dash_status = QLabel("غير متصل")
+        self.lbl_dash_status.setStyleSheet("font-weight:bold; font-size:15px;")
+        row.addWidget(self.lbl_dash_status)
+        row.addStretch(1)
+        self.btn_check = button("فحص الإعداد", "ghost")
+        row.addWidget(self.btn_check)
+        sl.addLayout(row)
+        self.lbl_dash_detail = muted("—")
+        sl.addWidget(self.lbl_dash_detail)
+        lay.addWidget(status)
+
+        stats = QHBoxLayout()
+        stats.setSpacing(10)
+        self.stat_widgets = {}
+        for key, cap in (("pending", "بالانتظار"), ("sent", "اننشر"),
+                         ("failed", "فشل"), ("today", "وصل اليوم")):
+            tone = {"pending": C["accent"], "sent": C["ok"], "failed": C["err"],
+                    "today": C["text"]}[key]
+            w, num = stat_card("0", cap, tone)
+            self.stat_widgets[key] = num
+            stats.addWidget(w, 1)
+        lay.addLayout(stats)
+
+        dest = card(shadow=False)
+        dl = QVBoxLayout(dest)
+        dl.setContentsMargins(16, 13, 16, 13)
+        dl.setSpacing(8)
+        dl.addWidget(h2("وين يروح المنشور؟"))
         drow = QHBoxLayout()
-        drow.setSpacing(6)
         self.btn_dest_me = button("أرسلها إليّ", "primary")
         self.btn_dest_ch = button("القناة", "ghost")
-        self.btn_dest_me.setCheckable(True)
-        self.btn_dest_ch.setCheckable(True)
         drow.addWidget(self.btn_dest_me)
         drow.addWidget(self.btn_dest_ch)
         drow.addStretch(1)
-        sl.addLayout(drow)
+        dl.addLayout(drow)
         self.lbl_dest = QLabel("")
         self.lbl_dest.setWordWrap(True)
         self.lbl_dest.setStyleSheet("font-weight:bold; font-size:13px;")
-        sl.addWidget(self.lbl_dest)
-        self.lbl_source = muted("")
-        self.lbl_source.hide()
-        root.addWidget(status)
+        dl.addWidget(self.lbl_dest)
+        lay.addWidget(dest)
 
-        self.tabs = QTabWidget()
-        root.addWidget(self.tabs, 1)
+        recent = card(shadow=False)
+        rll = QVBoxLayout(recent)
+        rll.setContentsMargins(16, 13, 16, 13)
+        rll.setSpacing(8)
+        top = QHBoxLayout()
+        top.addWidget(h2("آخر منشور واصل"))
+        top.addStretch(1)
+        self.lbl_recent_time = muted("")
+        top.addWidget(self.lbl_recent_time)
+        rll.addLayout(top)
+        self.lbl_recent_body = QLabel("بعد ما يجي أول منشور من مرمزان راح يظهر هنا.")
+        self.lbl_recent_body.setWordWrap(True)
+        rll.addWidget(self.lbl_recent_body)
+        brow = QHBoxLayout()
+        brow.addStretch(1)
+        self.btn_open_recent = button("افتح المنشورات الواردة", "ghost")
+        brow.addWidget(self.btn_open_recent)
+        rll.addLayout(brow)
+        lay.addWidget(recent)
+        lay.addStretch(1)
+        return page
 
-        # --- صفحة المنشور
+    def _build_incoming(self) -> QWidget:
         page = QWidget()
-        pl = QVBoxLayout(page)
-        pl.setContentsMargins(0, 8, 0, 0)
-        pl.setSpacing(10)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 2, 0, 0)
+        head.addWidget(h1("المنشورات الواردة"))
+        head.addStretch(1)
+        self.chip_inbox = Chip("—", "muted")
+        head.addWidget(self.chip_inbox, 0, Qt.AlignTop)
+        lay.addLayout(head)
 
-        self.post_card = card()
-        cl = QVBoxLayout(self.post_card)
-        cl.setContentsMargins(14, 12, 14, 12)
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        self.lst = QListWidget()
+        self.lst.setProperty("role", "inbox")
+        self.lst.setMinimumWidth(250)
+        self.lst.setMaximumWidth(340)
+        self.lst.setWordWrap(True)
+        self.lst.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.lst.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.lst.currentItemChanged.connect(self._on_pick)
+        split.addWidget(self.lst)
+
+        detail = QWidget()
+        dl = QVBoxLayout(detail)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.setSpacing(10)
+        c = card(shadow=False)
+        cl = QVBoxLayout(c)
+        cl.setContentsMargins(16, 13, 16, 13)
         cl.setSpacing(8)
         top = QHBoxLayout()
-        self.lbl_post_title = QLabel("منشور جديد من مرمزان")
-        self.lbl_post_title.setStyleSheet("font-weight:bold; font-size:14px;")
-        top.addWidget(self.lbl_post_title)
-        top.addStretch(1)
-        self.lbl_post_time = muted("")
-        top.addWidget(self.lbl_post_time)
+        self.lbl_meta = muted("اختار منشور من القائمة")
+        top.addWidget(self.lbl_meta, 1)
+        self.chip_status = Chip("—", "muted")
+        top.addWidget(self.chip_status, 0, Qt.AlignTop)
         cl.addLayout(top)
 
         body = QHBoxLayout()
-        body.setSpacing(10)
+        body.setSpacing(12)
         self.img = QLabel()
         self.img.setAlignment(Qt.AlignCenter)
-        self.img.setFixedSize(150, 174)
+        self.img.setFixedSize(170, 200)
         self.img.setStyleSheet(
             "QLabel { background:%s; border:1px solid %s; border-radius:12px; }"
             % (C["inset"], C["edge"])
         )
         body.addWidget(self.img, 0, Qt.AlignTop)
-        self.txt = QPlainTextEdit()
-        self.txt.setReadOnly(True)
-        self.txt.setLayoutDirection(Qt.RightToLeft)
-        self.txt.setFixedHeight(210)
-        body.addWidget(self.txt, 1)
+        texts = QVBoxLayout()
+        texts.setSpacing(4)
+        texts.addWidget(muted("النص النهائي (تقدر تعدّله قبل الإرسال)"))
+        self.txt_final = QPlainTextEdit()
+        self.txt_final.setLayoutDirection(Qt.RightToLeft)
+        self.txt_final.setMinimumHeight(210)
+        texts.addWidget(self.txt_final, 1)
+        body.addLayout(texts, 1)
         cl.addLayout(body)
 
+        self.lbl_orig = muted("")
+        cl.addWidget(self.lbl_orig)
+        self.btn_orig = button("شوف النص الأصلي", "ghost")
         acts = QHBoxLayout()
-        self.btn_publish = button("أرسل المنشور إليّ", "primary")
+        self.btn_send = button("أرسل المنشور", "primary")
         self.btn_ignore = button("تجاهل", "ghost")
-        self.btn_orig = button("النص الأصلي", "ghost")
-        acts.addWidget(self.btn_publish, 2)
+        acts.addWidget(self.btn_send, 2)
         acts.addWidget(self.btn_ignore, 1)
         acts.addWidget(self.btn_orig, 1)
         cl.addLayout(acts)
-        self.lbl_more = muted("")
-        cl.addWidget(self.lbl_more)
-        pl.addWidget(self.post_card)
+        dl.addWidget(c, 1)
+        split.addWidget(detail)
+        split.setSizes([300, 700])
+        lay.addWidget(split, 1)
+        return page
 
-        self.empty_card = card()
-        el = QVBoxLayout(self.empty_card)
-        el.setContentsMargins(16, 26, 16, 26)
-        el.setSpacing(6)
-        lbl = QLabel("ماكو منشور بالانتظار")
-        lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("font-weight:bold; font-size:15px;")
-        el.addWidget(lbl)
-        note = muted("أي منشور يجي من مرمزان راح يظهر هنا، بالصورة والنص الجاهز، قبل ما ينشر.")
-        note.setAlignment(Qt.AlignCenter)
-        el.addWidget(note)
-        pl.addWidget(self.empty_card)
-
-        auto = card()
-        al = QHBoxLayout(auto)
-        al.setContentsMargins(16, 11, 16, 11)
-        al.setSpacing(10)
-        self.lbl_auto = muted("")
-        self.lbl_auto.setWordWrap(True)
-        al.addWidget(self.lbl_auto, 1)
-        self.sw_auto = ToggleSwitch(self.settings.auto_publish)
-        al.addWidget(self.sw_auto, 0, Qt.AlignTop)
-        pl.addWidget(auto)
-        pl.addStretch(1)
-
-        self.tabs.addTab(page, "المنشور")
-
-        # --- صفحة السجل
+    def _build_history(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 2, 0, 0)
+        head.addWidget(h1("السجل"))
+        head.addStretch(1)
+        self.chip_hist = Chip("—", "muted")
+        head.addWidget(self.chip_hist, 0, Qt.AlignTop)
+        lay.addLayout(head)
         self.history_area = QScrollArea()
         self.history_area.setWidgetResizable(True)
         self.history_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
         hl = QVBoxLayout(inner)
-        hl.setContentsMargins(0, 8, 0, 8)
+        hl.setContentsMargins(0, 0, 6, 0)
         hl.setSpacing(8)
         hl.addStretch(1)
         self.history_area.setWidget(inner)
         self.history_area._lay = hl  # type: ignore[attr-defined]
-        self.tabs.addTab(self.history_area, "السجل")
+        lay.addWidget(self.history_area, 1)
+        return page
 
-        root.addWidget(Separator())
-        foot = QHBoxLayout()
-        self.btn_test = button("اختبار النشر", "ghost")
-        foot.addWidget(self.btn_test)
-        self.lbl_target = muted("القناة: —")
-        foot.addWidget(self.lbl_target, 1)
-        self.lbl_values = muted("")
-        foot.addWidget(self.lbl_values)
-        root.addLayout(foot)
-        self._update_footer()
+    # ------------------------------------------------------------------
+    # الربط
+    # ------------------------------------------------------------------
+    def _wire(self) -> None:
+        w = self.worker
+        w.sig_state.connect(self._on_state)
+        w.sig_error.connect(self._on_error)
+        w.sig_me.connect(self._on_me)
+        w.sig_channel.connect(self._on_channel)
+        w.sig_conn.connect(self._on_conn)
+        w.sig_item.connect(self._on_item)
+        w.sig_post.connect(self._on_post)
+        w.sig_check.connect(self._on_check)
+        w.sig_source.connect(self._on_source)
+        self.btn_check.clicked.connect(self.open_checklist)
+        self.btn_send.clicked.connect(self._send_current)
+        self.btn_ignore.clicked.connect(self._ignore_current)
+        self.btn_orig.clicked.connect(self._toggle_orig)
+        self.btn_dest_me.clicked.connect(lambda: self._set_dest(True))
+        self.btn_dest_ch.clicked.connect(lambda: self._set_dest(False))
+        self.btn_open_recent.clicked.connect(lambda: self._set_page(1))
+        self._showing_orig = False
 
-    # -- الوجهة ----------------------------------------------------------
-    def _dest_line(self) -> str:
+    def _set_page(self, idx: int) -> None:
+        self.stack.setCurrentIndex(idx)
+        for i, b in enumerate(self.nav):
+            b.setChecked(i == idx)
+        if idx == 1:
+            self.refresh_inbox()
+
+    # ------------------------------------------------------------------
+    # الحالة
+    # ------------------------------------------------------------------
+    def _set_status(self, state: str, detail: str) -> None:
+        self.dot.set_state(state)
+        self.dot_dash.set_state(state)
+        text = {"online": "متصل", "offline": "غير متصل", "connecting": "جاري الاتصال",
+                "catching": "جاري الجلب", "error": "خطأ"}.get(state, state)
+        self.lbl_rail_status.setText(text)
+        self.lbl_dash_status.setText(text)
+        if detail:
+            self._detail = detail
+        self.lbl_rail_detail.setText(self._detail or "—")
+        parts = [self._detail]
+        if self._me:
+            parts.append("البوت " + self._me)
+        if self._channel:
+            parts.append("القناة " + self._channel)
+        self.lbl_dash_detail.setText("  ·  ".join(p for p in parts if p) or "—")
+
+    def _on_state(self, state: str, detail: str) -> None:
+        self._set_status(state, detail)
+
+    def _on_error(self, msg: str) -> None:
+        self._set_status("error", "⚠ " + msg)
+
+    def _on_me(self, name: str) -> None:
+        self._me = name or ""
+        self._set_status("online", "")
+
+    def _on_channel(self, name: str) -> None:
+        self._channel = name or ""
+        self._set_status("online", "")
+
+    def _on_conn(self, state: str, text: str) -> None:
+        if state == "ok":
+            self._set_status("online", text)
+
+    def _on_source(self, name: str) -> None:
+        self._source = name
+
+    def _on_item(self, data: dict) -> None:
+        self.refresh()
+        if data.get("edited_source"):
+            return
+        self._set_status("online", "وصل منشور جديد — ناطرك بالمنشورات الواردة.")
+
+    def _on_post(self, result: dict) -> None:
+        if result.get("status") == SENT:
+            dest = result.get("destination") or self.settings.destination_label()
+            self._set_status("online", "تم الإرسال ✓ — " + str(dest))
+        else:
+            self._set_status("error", "فشل النشر: " + (result.get("error") or ""))
+        self.btn_send.setEnabled(True)
+        self.btn_send.setText("أرسل المنشور")
+        self.refresh()
+
+    def _on_check(self, result: dict) -> None:
+        self.settings_page.set_check(result)
+        token = result.get("token") or {}
+        conn = result.get("connection") or {}
+        chan = result.get("channel") or {}
+        bad = [x for x in (token, conn, chan) if not x.get("ok")]
+        if not bad:
+            self._set_status("online", "كل شي جاهز ✓")
+        else:
+            self._set_status("error", bad[0].get("text") or "في شي ناقص.")
+
+    def _on_settings_saved(self) -> None:
+        self.worker.refresh()
+        self._apply_dest()
+        self._set_status("connecting", "جاري الاتصال من جديد…")
+
+    # ------------------------------------------------------------------
+    # الوجهة
+    # ------------------------------------------------------------------
+    def _dest_note(self) -> str:
         if self.settings.send_to_me:
-            return "الوجهة: أرسلها إليّ — القناة ما تنلمس."
-        return "الوجهة: القناة — " + (self.settings.target_label() or "ما مختارة")
-
-    def _publish_text(self) -> str:
-        return "أرسل المنشور إليّ" if self.settings.send_to_me else "انشر بالقناة"
+            return "المنشور الجاهز يوصلك أنت (بمحادثة البوت) — القناة ما ينلها شي."
+        return "راح ينشر بقناة: " + (self.settings.target_label() or "ما مختارة")
 
     def _apply_dest(self) -> None:
         me = self.settings.send_to_me
@@ -272,225 +481,141 @@ class MainWindow(QWidget):
         for b in (self.btn_dest_me, self.btn_dest_ch):
             b.style().unpolish(b)
             b.style().polish(b)
-        if me:
-            self.lbl_dest.setText(
-                "المنشورات راح تجيك أنت بس (رسائلك المحفوظة). القناة ما ينلها شي."
-            )
-        else:
-            self.lbl_dest.setText(
-                "راح ينشر بقناة: " + (self.settings.target_label() or "ما مختارة قناة بعد.")
-            )
-        self.btn_publish.setText(self._publish_text())
-        self._update_footer()
+        self.lbl_dest.setText(self._dest_note())
+        self.btn_send.setText("أرسل إليّ" if me else "انشر بالقناة")
 
     def _set_dest(self, to_me: bool) -> None:
-        if not to_me and not self.settings.target_label():
-            self.lbl_detail.setText("ما مختارة قناة — اختارها من الإعدادات أول.")
-            self._open_settings()
-            self._apply_dest()
-            return
         self.settings.send_to_me = to_me
         self.settings.save()
         self._apply_dest()
 
-    def _wire(self) -> None:
-        w = self.worker
-        w.sig_state.connect(self._on_state)
-        w.sig_me.connect(self._on_me)
-        w.sig_source.connect(self._on_source)
-        w.sig_item.connect(self._on_item)
-        w.sig_post.connect(self._on_post)
-        w.sig_error.connect(self._on_error)
-        w.sig_preview.connect(self._on_preview)
-        self.btn_settings.clicked.connect(self._open_settings)
-        self.btn_test.clicked.connect(self._test)
-        self.btn_publish.clicked.connect(self._publish_current)
-        self.btn_ignore.clicked.connect(self._ignore_current)
-        self.btn_orig.clicked.connect(self._toggle_orig)
-        self.sw_auto.toggled.connect(self._toggle_auto)
-        self.btn_dest_me.clicked.connect(lambda: self._set_dest(True))
-        self.btn_dest_ch.clicked.connect(lambda: self._set_dest(False))
+    # ------------------------------------------------------------------
+    # المنشورات
+    # ------------------------------------------------------------------
+    def _current_row(self):
+        if not self._current_key:
+            return None
+        return self.store.get(self._current_key)
+
+    def _on_pick(self, item, prev=None) -> None:
+        if item is None:
+            return
+        key = item.data(Qt.UserRole)
+        self._current_key = key
+        row = self.store.get(key) or {}
+        st, tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
+        self.chip_status.setText(st)
+        self.chip_status.set_tone(tone)
+        self.lbl_meta.setText("%s  ·  %s" % (_when(row.get("arrived_at", "")),
+                                             row.get("source_label") or "مرمزان"))
+        self.txt_final.setPlainText(row.get("text_final") or "")
+        self._orig_text = row.get("text_original") or ""
         self._showing_orig = False
-
-    # ------------------------------------------------------------------
-    def _update_footer(self) -> None:
-        self.lbl_values.setText(
-            "%s  ·  %s" % (self.settings.handle or "—", self.settings.whatsapp or "—")
-        )
-        self.lbl_target.setText(self._dest_line())
-        self.lbl_auto.setText(
-            "النشر التلقائي شغّال — كل منشور ينشر لحاله (للوجهة اللي فوق)." if self.settings.auto_publish
-            else "النشر التلقائي مطفأ — كل منشور ينتظر ضغطتك."
-        )
-
-    def _on_state(self, state: str, detail: str) -> None:
-        self.dot.set_state(state)
-        text = {"online": "متصل", "offline": "غير متصل",
-                "connecting": "جاري الاتصال", "need_login": "ما مسجّل دخول",
-                "need_code": "ناطر الكود", "need_password": "ناطر الباسورد",
-                "catching": "جاري الجلب", "error": "خطأ"}.get(state, state)
-        self.lbl_status.setText(text)
-        if detail:
-            self.lbl_detail.setText(detail)
-
-    def _on_me(self, name: str) -> None:
-        self._me = name
-        self._compose_detail()
-
-    def _on_source(self, name: str) -> None:
-        self._source_name = name
-        self._compose_detail()
-
-    def _compose_detail(self) -> None:
-        parts = []
-        if self._me:
-            parts.append("متصل كـ " + self._me)
-        parts.append("المصدر: " + (self._source_name or (self.settings.source or "—").lstrip("@")))
-        self.lbl_detail.setText("  ·  ".join(parts))
-
-    def _on_error(self, msg: str) -> None:
-        self.lbl_detail.setText("⚠ " + msg)
-        self.btn_test.setEnabled(True)
-
-    def _on_item(self, data: dict) -> None:
-        self.tabs.setCurrentIndex(0)
-        self.lbl_detail.setText("وصل منشور جديد — ناطرك.")
-        self.refresh()
-
-    def _on_post(self, result: dict) -> None:
-        if self.preview is not None and self.preview.isVisible():
-            self.preview.on_result(result)
-        if result.get("status") == "sent":
-            self.lbl_detail.setText(
-                "تم الإرسال إليك ✓" if self.settings.send_to_me else "تم النشر بالقناة ✓"
-            )
+        self.btn_orig.setText("شوف النص الأصلي")
+        path = row.get("media_path")
+        pm = QPixmap(path) if path else QPixmap()
+        if not pm.isNull():
+            self.img.setPixmap(pm.scaled(166, 196, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.img.setText("")
         else:
-            self.lbl_detail.setText("فشل النشر: " + (result.get("error") or ""))
-        self.refresh()
-
-    def _on_preview(self, data: dict) -> None:
-        self.btn_test.setEnabled(True)
-        dlg = PreviewDialog(data, self._dest_line(), self)
-        dlg.publish_requested.connect(
-            lambda d: self.worker.publish(d["key"], int(d["msg_id"]), manual=True)
-        )
-        dlg.finished.connect(lambda _=0: setattr(self, "preview", None))
-        self.preview = dlg
-        dlg.show()
-        dlg.raise_()
-
-    # ------------------------------------------------------------------
-    def _test(self) -> None:
-        self.btn_test.setEnabled(False)
-        self.lbl_detail.setText("جاري جلب آخر منشور من المصدر…")
-        self.worker.load_last_post()
-
-    def _open_settings(self) -> None:
-        dlg = SettingsDialog(self.settings, self.worker, self)
-        code = dlg.exec()
-        if code == 1:
-            self.settings.save()
-            self.worker.set_settings(self.settings)
-            from .. import autostart
-
-            autostart.set_enabled(self.settings.autostart)
-            self.sw_auto.setChecked(self.settings.auto_publish)
-            self._update_footer()
-            self.refresh()
-        elif code == 2:
-            self.refresh()
-
-    def _toggle_auto(self, value: bool) -> None:
-        if value and not self.settings.auto_publish:
-            ok = QMessageBox.question(
-                self, "تشغيل النشر التلقائي",
-                "من هسه، كل منشور يجي من مرمزان راح ينشر بالقناة لحاله، "
-                "بدون ما تشوفه وتوافق عليه.\n\nمتأكد تريد تشغّله؟",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-            )
-            if ok != QMessageBox.Yes:
-                self.sw_auto.setChecked(False)
-                return
-        self.settings.auto_publish = value
-        self.settings.save()
-        self._update_footer()
-        self.lbl_detail.setText(
-            "النشر التلقائي شغّال." if value else "النشر التلقائي مطفأ — كل شي ينتظرك."
-        )
-
-    def _publish_current(self) -> None:
-        if not self._row:
-            return
-        self.btn_publish.setEnabled(False)
-        self.btn_publish.setText("جاري الإرسال…")
-        self.lbl_detail.setText("ناطر رد تليكرام…")
-        self.worker.publish(self._row["key"], int(self._row["msg_id"]), manual=True)
-
-    def _ignore_current(self) -> None:
-        if not self._row:
-            return
-        self.store.set_status(self._row["key"], IGNORED)
-        self.refresh()
+            self.img.setPixmap(QPixmap())
+            self.img.setText("بلا صورة")
+        if row.get("error"):
+            self.lbl_orig.setText("ملاحظة: " + row["error"])
+        else:
+            self.lbl_orig.setText("")
+        self.btn_send.setEnabled(row.get("status") != SENT)
 
     def _toggle_orig(self) -> None:
-        if not self._row:
-            return
         self._showing_orig = not self._showing_orig
-        self.btn_orig.setText("النص النهائي" if self._showing_orig else "النص الأصلي")
-        self.txt.setPlainText(
-            (self._row.get("text_original") if self._showing_orig else self._row.get("text_final")) or ""
-        )
+        self.btn_orig.setText("رجّع النص النهائي" if self._showing_orig else "شوف النص الأصلي")
+        if self._showing_orig:
+            self.txt_final.setPlainText(getattr(self, "_orig_text", "") or "")
+        else:
+            row = self._current_row() or {}
+            self.txt_final.setPlainText(row.get("text_final") or "")
+
+    def _send_current(self) -> None:
+        row = self._current_row()
+        if not row:
+            return
+        if self._showing_orig:
+            self._toggle_orig()
+        edited = self.txt_final.toPlainText()
+        if edited.strip() and edited != (row.get("text_final") or ""):
+            self.store.update_text(row["key"], edited)
+        self.btn_send.setEnabled(False)
+        self.btn_send.setText("جاري الإرسال…")
+        self._set_status("online", "ناطر رد تليكرام…")
+        self.worker.publish(row["key"], manual=True)
+
+    def _ignore_current(self) -> None:
+        row = self._current_row()
+        if not row:
+            return
+        self.store.set_status(row["key"], IGNORED)
+        self.refresh()
 
     # ------------------------------------------------------------------
+    # التحديث
+    # ------------------------------------------------------------------
     def refresh(self) -> None:
-        pending = self.store.pending()
-        items = self.store.items(limit=120)
-        held = [r for r in pending if r.get("status") == HELD]
-        failed = [r for r in pending if r.get("status") != HELD]
-        n = len(held) + len(failed)
+        st = self.store.stats()
+        held = st.get(HELD, 0)
+        failed = st.get(FAILED, 0) + st.get(UNKNOWN, 0)
+        self.stat_widgets["pending"].setText(str(held))
+        self.stat_widgets["sent"].setText(str(st.get(SENT, 0)))
+        self.stat_widgets["failed"].setText(str(failed))
+        self.stat_widgets["today"].setText(str(self.store.count_today()))
         if held:
-            self.chip_pending.setText("%d بالانتظار" % len(held))
+            self.chip_pending.setText("%d بالانتظار" % held)
             self.chip_pending.set_tone("warn")
         elif failed:
-            self.chip_pending.setText("%d فشل" % len(failed))
+            self.chip_pending.setText("%d فشل" % failed)
             self.chip_pending.set_tone("err")
         else:
             self.chip_pending.setText("ماكو شي بالانتظار")
             self.chip_pending.set_tone("muted")
-        self.tabs.setTabText(0, "المنشور" if len(held) <= 1 else "المنشور (%d)" % len(held))
+        self.nav[1].setText(NAV[1] + (" (%d)" % held if held else ""))
+        self.chip_inbox.setText("%d بالانتظار" % held if held else "ماكو جديد")
+        self.chip_inbox.set_tone("warn" if held else "muted")
+        self._apply_dest()
+        last = self.store.items(limit=1)
+        if last:
+            row = last[0]
+            self.lbl_recent_time.setText(_when(row.get("arrived_at", "")))
+            self.lbl_recent_body.setText(_short(row.get("text_final") or "", 220))
+        self.refresh_inbox()
+        self._fill_history([r for r in self.store.items(limit=120)
+                            if r.get("status") != HELD])
 
-        self._row = (held + failed)[0] if (held or failed) else None
-        has = self._row is not None
-        self.post_card.setVisible(has)
-        self.empty_card.setVisible(not has)
-        if has:
-            row = self._row
-            self._showing_orig = False
-            self.btn_orig.setText("النص الأصلي")
-            self.lbl_post_time.setText(_when(row.get("arrived_at", "")))
-            self.lbl_post_title.setText(
-                "منشور جديد من " + (row.get("source_label") or "مرمزان")
+    def refresh_inbox(self) -> None:
+        rows = self.store.pending()
+        keep = self._current_key
+        self.lst.blockSignals(True)
+        self.lst.clear()
+        for row in rows:
+            st, _tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
+            label = "%s\n%s · %s" % (
+                _short(row.get("text_final") or "بلا نص", 46),
+                _when(row.get("arrived_at", "")), st,
             )
-            self.txt.setPlainText(row.get("text_final") or "")
-            self.btn_publish.setEnabled(True)
-            self.btn_publish.setText(self._publish_text())
-            path = row.get("media_path")
-            pm = QPixmap(path) if path else QPixmap()
-            if not pm.isNull():
-                self.img.setPixmap(pm.scaled(146, 170, Qt.KeepAspectRatio,
-                                             Qt.SmoothTransformation))
-                self.img.setText("")
-            else:
-                self.img.setPixmap(QPixmap())
-                self.img.setText("الصورة مو محمّلة")
-            if row.get("status") == FAILED and row.get("error"):
-                self.lbl_more.setText("آخر محاولة فشلت: " + _short(row["error"], 90))
-            elif len(held) > 1:
-                self.lbl_more.setText("وبعد هذا عندك %d منشور غير هذا." % (len(held) - 1))
-            else:
-                self.lbl_more.setText("")
-
-        self._fill_history([r for r in items if r.get("status") != HELD])
+            item = QListWidgetItem(label)
+            item.setTextAlignment(Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter)
+            item.setData(Qt.UserRole, row.get("key"))
+            self.lst.addItem(item)
+            if row.get("key") == keep:
+                self.lst.setCurrentItem(item)
+        self.lst.blockSignals(False)
+        if self.lst.count() and self.lst.currentItem() is None:
+            self.lst.setCurrentRow(0)
+        elif not self.lst.count():
+            self._current_key = None
+            self.chip_status.setText("—")
+            self.lbl_meta.setText("ماكو منشورات بالانتظار")
+            self.txt_final.setPlainText("")
+            self.img.setPixmap(QPixmap())
+            self.img.setText("—")
 
     def _clear_history(self) -> None:
         lay = self.history_area._lay  # type: ignore[attr-defined]
@@ -504,11 +629,12 @@ class MainWindow(QWidget):
     def _fill_history(self, rows) -> None:
         self._clear_history()
         lay = self.history_area._lay  # type: ignore[attr-defined]
-        self.tabs.setTabText(1, "السجل (%d)" % len(rows) if rows else "السجل")
+        self.chip_hist.setText("%d منشور" % len(rows) if rows else "فارغ")
+        self.chip_hist.set_tone("muted")
         if not rows:
             w = QWidget()
             wl = QVBoxLayout(w)
-            wl.setContentsMargins(6, 22, 6, 22)
+            wl.setContentsMargins(6, 26, 6, 26)
             lbl = muted("بعد ما ينشر أول منشور، راح يظهر هنا مع الوقت والحالة.")
             lbl.setAlignment(Qt.AlignCenter)
             wl.addWidget(lbl)
@@ -524,17 +650,17 @@ class MainWindow(QWidget):
         lay.setSpacing(6)
         top = QHBoxLayout()
         when = QLabel(_when(row.get("arrived_at") or ""))
-        when.setStyleSheet("color:%s; font-family:'Cairo'; font-size:12px;" % C["muted"])
+        when.setStyleSheet("color:%s; font-size:12px;" % C["muted"])
         top.addWidget(when)
         top.addStretch(1)
         st, tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
         top.addWidget(Chip(st, tone))
         lay.addLayout(top)
-        body = QLabel(_short(row.get("text_final") or "", 120))
+        body = QLabel(_short(row.get("text_final") or "", 130))
         body.setWordWrap(True)
         lay.addWidget(body)
         if row.get("error"):
-            err = muted(_short(row["error"], 80))
+            err = muted(_short(row["error"], 90))
             err.setStyleSheet("color:%s; font-size:11px;" % C["err"])
             lay.addWidget(err)
         rowb = QHBoxLayout()
@@ -544,6 +670,13 @@ class MainWindow(QWidget):
         rowb.addWidget(b)
         lay.addLayout(rowb)
         return f
+
+    # ------------------------------------------------------------------
+    def open_checklist(self) -> None:
+        dlg = ChecklistDialog(self.settings, self.worker, self)
+        dlg.exec()
+        self.refresh()
+        self.worker.refresh()
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         ev.ignore()

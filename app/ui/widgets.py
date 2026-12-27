@@ -5,7 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import (Property, QEasingCurve, QPoint, QPropertyAnimation, QRectF,
                             QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import (QFrame, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
+                               QWidget)
 
 from .theme import C, fam
 
@@ -142,8 +143,8 @@ class ToggleSwitch(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(0, 1, 46, 26)
-        track = QColor(C["brand"]) if self._checked else QColor(C["hover"])
-        p.setPen(QPen(QColor(C["hot"] if self._checked else C["edge"]), 1))
+        track = QColor(C["brand"]) if self._checked else QColor("#8A3A4C")
+        p.setPen(QPen(QColor(C["hot"] if self._checked else "#B06173"), 1))
         p.setBrush(track)
         p.drawRoundedRect(r, 13, 13)
         x = 3 + self._pos * 20
@@ -178,3 +179,50 @@ class Separator(QFrame):
         super().__init__(parent)
         self.setProperty("role", "hline")
         self.setFixedHeight(1)
+
+
+def brand(text: str) -> QLabel:
+    lb = QLabel(text)
+    lb.setProperty("role", "brand")
+    return lb
+
+
+def sub(text: str) -> QLabel:
+    lb = QLabel(text)
+    lb.setProperty("role", "sub")
+    return lb
+
+
+def nav_button(text: str) -> QPushButton:
+    b = QPushButton(text)
+    b.setProperty("role", "nav")
+    b.setCheckable(True)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setLayoutDirection(Qt.RightToLeft)
+    return b
+
+
+def stat_card(value: str, caption: str, tone: str = "accent") -> tuple:
+    """كرت رقم صغير: يرجع (الكرت، لابل الرقم)."""
+    f = card(shadow=False)
+    v = QVBoxLayout(f)
+    v.setContentsMargins(14, 10, 14, 10)
+    v.setSpacing(2)
+    num = QLabel(value)
+    num.setProperty("role", "statnum")
+    num.setAlignment(Qt.AlignRight | Qt.AlignAbsolute)
+    num.setStyleSheet("color:%s;" % C.get(tone, C["accent"]))
+    cap = QLabel(caption)
+    cap.setProperty("role", "statcap")
+    cap.setAlignment(Qt.AlignRight | Qt.AlignAbsolute)
+    cap.setWordWrap(True)
+    v.addWidget(num)
+    v.addWidget(cap)
+    return f, num
+
+
+def vline(parent=None) -> QFrame:
+    f = QFrame(parent)
+    f.setProperty("role", "hline")
+    f.setFixedWidth(1)
+    return f

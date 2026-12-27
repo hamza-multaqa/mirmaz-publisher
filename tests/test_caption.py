@@ -124,21 +124,50 @@ class TestCaption(unittest.TestCase):
         self.assertIn("07721355700", out)
 
     def test_entities_rebased(self):
-        try:
-            from telethon.tl.types import MessageEntityBold, MessageEntityTextUrl
-        except Exception:
-            self.skipTest("telethon غير مثبت")
         src = "عنوان عريض\nمعرّف تليكرام المكتبة:\nرقم واتساب المكتبة:"
         ents = [
-            MessageEntityBold(offset=0, length=10),
-            MessageEntityTextUrl(offset=13, length=9, url="https://t.me/x"),
+            {"type": "bold", "offset": 0, "length": 10},
+            {"type": "text_link", "offset": 13, "length": 9, "url": "https://t.me/x"},
         ]
         out = build_caption(src, H, P)
         new = rebase_entities(ents, src, out, H, P)
         self.assertEqual(len(new), 2)
-        self.assertEqual(out[new[0].offset:new[0].offset + new[0].length], "عنوان عريض")
-        self.assertEqual(new[1].url, "https://t.me/x")
-        self.assertEqual(out[new[1].offset:new[1].offset + new[1].length], src[13:22])
+        first = new[0]
+        self.assertEqual(out[first["offset"]:first["offset"] + first["length"]], "عنوان عريض")
+        self.assertEqual(new[1]["url"], "https://t.me/x")
+        second = new[1]
+        self.assertEqual(out[second["offset"]:second["offset"] + second["length"]], src[13:22])
+
+
+class TestEntities(unittest.TestCase):
+    """تنسيقات تليكرام: إزاحات Bot API بـUTF-16، فلازم تبقى صح ورة التعديل."""
+
+    def test_offsets_shift_after_fill(self):
+        src = "📱 معرّف تليگرام المكتبة:\n📱 رقم واتساب المكتبة:"
+        # bold على «واتساب المكتبة» بالإزاحة UTF-16
+        start = src.index("واتساب المكتبة")
+        u16_start = len(src[:start].encode("utf-16-le")) // 2
+        ents = [{"type": "bold", "offset": u16_start,
+                 "length": len("واتساب المكتبة".encode("utf-16-le")) // 2}]
+        out = build_caption(src, H, P)
+        new = rebase_entities(ents, src, out, H, P)
+        self.assertEqual(len(new), 1)
+        got = out.encode("utf-16-le")[2 * new[0]["offset"]:2 * (new[0]["offset"] + new[0]["length"])]
+        self.assertEqual(got.decode("utf-16-le"), "واتساب المكتبة")
+
+    def test_emoji_before_entity_keeps_alignment(self):
+        src = "📚 📚 سطر\nمعرّف تليكرام المكتبة:\nرقم واتساب المكتبة:"
+        start = src.index("سطر")
+        u16 = len(src[:start].encode("utf-16-le")) // 2
+        ents = [{"type": "bold", "offset": u16, "length": 3}]
+        out = build_caption(src, H, P)
+        new = rebase_entities(ents, src, out, H, P)[0]
+        got = out.encode("utf-16-le")[2 * new["offset"]:2 * (new["offset"] + new["length"])]
+        self.assertEqual(got.decode("utf-16-le"), "سطر")
+
+    def test_empty_entities(self):
+        self.assertEqual(rebase_entities([], "a", "b", H, P), [])
+        self.assertEqual(rebase_entities(None, "a", "b", H, P), [])
 
 
 if __name__ == "__main__":

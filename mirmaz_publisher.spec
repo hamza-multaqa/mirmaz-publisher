@@ -1,14 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_submodules
-
-hidden = collect_submodules("telethon")
-
 a = Analysis(
     ["run.py"],
     pathex=["."],
     binaries=[],
     datas=[("fonts", "fonts"), ("assets", "assets")],
-    hiddenimports=hidden,
+    hiddenimports=[],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

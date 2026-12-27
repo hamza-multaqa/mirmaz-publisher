@@ -78,6 +78,7 @@ _QSS_TEMPLATE = """
 QWidget { background: %(bg)s; }
 QDialog, QMainWindow { background: %(bg)s; }
 QLabel { background: transparent; }
+QWidget[role="row"] { background: transparent; }
 
 QLabel[role="h1"] { font-family: "%(fhead)s"; font-size: 19px; font-weight: bold; color: %(text)s; }
 QLabel[role="h2"] { font-family: "%(fhead)s"; font-size: 15px; font-weight: bold; color: %(text)s; }
@@ -170,6 +171,50 @@ QScrollBar::handle:vertical:hover { background: %(hot)s; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
+
+/* ---------- الشريط الجانبي واللوحة ---------- */
+QFrame[role="rail"] {
+    background: %(rail)s;
+    border: 1px solid %(edge)s;
+    border-radius: 16px;
+}
+QLabel[role="brand"] { font-family: "%(fhead)s"; font-size: 18px; font-weight: bold; color: %(text)s; }
+QLabel[role="sub"] { color: %(muted)s; font-size: 10px; letter-spacing: 2px; }
+QLabel[role="statnum"] { font-family: "%(fnum)s"; font-size: 22px; font-weight: bold; color: %(accent)s; }
+QLabel[role="statcap"] { color: %(muted)s; font-size: 11px; }
+
+QPushButton[role="nav"] {
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 11px 14px;
+    text-align: right;
+    color: %(muted)s;
+    font-family: "%(fhead)s";
+    font-size: 14px;
+    font-weight: bold;
+}
+QPushButton[role="nav"]:hover { background: %(hover)s; color: %(text)s; }
+QPushButton[role="nav"]:checked { background: %(brand)s; color: #FFFFFF; }
+
+QListWidget[role="inbox"] {
+    background: %(inset)s;
+    border: 1px solid %(edge)s;
+    border-radius: 12px;
+    padding: 6px;
+    outline: none;
+}
+QListWidget[role="inbox"]::item {
+    padding: 10px 12px;
+    border-radius: 9px;
+    margin: 2px 0px;
+}
+QListWidget[role="inbox"]::item:hover { background: %(hover)s; }
+QListWidget[role="inbox"]::item:selected { background: %(brand)s; color: #FFFFFF; }
+
+QSplitter::handle { background: transparent; }
+QSplitter::handle:horizontal { width: 10px; }
+
 QToolTip {
     background: %(panel)s;
     color: %(text)s;
@@ -194,4 +239,5 @@ def qss() -> str:
         "accent": C["accent"], "brand": C["brand"], "brand_deep": C["brand_deep"],
         "hot": C["hot"], "hover": C["hover"], "soft": C["soft"], "err": C["err"],
         "fhead": fam("head"), "ftext": fam("text"), "fnum": fam("num"),
+        "rail": C["rail"],
     }

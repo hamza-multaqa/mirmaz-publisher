@@ -17,6 +17,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests
       - name: Build exe
         run: python -m PyInstaller --noconfirm --clean mirmaz_publisher.spec
       - name: List dist
@@ -24,9 +26,9 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: ناشر الملتقى 1.2.0
-          body: "ناشر الملتقى — نسخة ويندوز 1.2.0: جلب المنشورات اللي وصلت وانت مسكّر (آخر 50 لكل مصدر)، والوجهة الافتراضية «أرسلها إليّ»."
+          tag_name: v1.3.0
+          name: ناشر الملتقى 1.3.0
+          body: "ناشر الملتقى 1.3.0 — النسخة اللي تشتغل ببوت أعمال بدل api_id: بلا my.telegram.org، بلا سيرفر، وبواجهة جديدة فيها شريط جانبي."
           files: |
             dist/MultaqaPublisher.exe
             دليل-التشغيل.md
