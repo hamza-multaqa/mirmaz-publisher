@@ -258,7 +258,12 @@ class BotWorker(QThread):
         handle, phone = self.settings.contact_for(src)
         final, how, block_used = compose_ex(text, handle, phone, src.block, src.append_block)
         ents = msg.get("caption_entities") or msg.get("entities") or []
-        auto = (not catchup) and bool(self.settings.auto_publish) and bool(photo_id)
+        # منشور ما انعرف (ماكو فراغات والبلوك مطفي/فاضي): ما ينشر تلقائياً أبداً، ينتظر تدقيقه
+        needs_review = how == "untouched"
+        if needs_review:
+            log.warning("منشور ما انعرف نصه (%s) — ناطي تدقيق", key)
+        auto = ((not catchup) and bool(self.settings.auto_publish) and bool(photo_id)
+                and not needs_review)
         added = self.store.add(
             key, chat_id, msg_id, text, final,
             status=HELD, auto=auto,
@@ -268,6 +273,7 @@ class BotWorker(QThread):
             entities=json.dumps(ents, ensure_ascii=False) if ents else "",
             composed=(how == "append"),
             block_used=block_used,
+            needs_review=needs_review,
         )
         if not added:
             return False
@@ -287,6 +293,7 @@ class BotWorker(QThread):
             "catchup": bool(catchup),
             "composed": how == "append",
             "how": how,
+            "needs_review": needs_review,
         }
         log.info("وصل منشور %s (جلب=%s تلقائي=%s)", key, catchup, auto)
         self.sig_item.emit(data)
@@ -310,7 +317,7 @@ class BotWorker(QThread):
         src = self._is_source(chat)
         handle, phone = self.settings.contact_for(src)
         final, how, block_used = compose_ex(text, handle, phone, src.block, src.append_block)
-        self.store.replace_from_source(key, text, final, block_used)
+        self.store.replace_from_source(key, text, final, block_used, how == "untouched")
         self.store.set_composed(key, how == "append")
         self.sig_item.emit({"key": key, "edited_source": True})
 

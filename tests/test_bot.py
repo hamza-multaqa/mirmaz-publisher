@@ -265,6 +265,36 @@ class AbwabTest(Base):
         self.assertEqual(int(self.store.items()[0]["composed"] or 0), 0)
 
 
+class UnrecognisedTest(Base):
+    """منشور ما انعرف نصه: ما ينشر تلقائياً أبداً، ويتعلّم إنه يحتاج تدقيق."""
+
+    def test_unrecognised_post_never_auto_publishes(self):
+        self.settings.auto_publish = True
+        self.settings.sources[0].append_block = False
+        self.push(self.message(mid=71, text="كلام عادي بلا فراغات"), uid=71)
+        row = self.store.items()[0]
+        self.assertEqual(row["status"], HELD)
+        self.assertEqual(int(row["needs_review"] or 0), 1)
+        self.assertEqual(self.api.sent, [])
+
+    def test_unrecognised_post_flagged_in_signal(self):
+        self.settings.sources[0].append_block = False
+        self.push(self.message(mid=72, text="كلام عادي"), uid=72)
+        self.assertTrue(self.items[-1]["needs_review"])
+
+    def test_recognised_post_is_not_flagged(self):
+        self.push(self.message(mid=73), uid=73)            # مرمزان: تعبئة
+        self.assertEqual(int(self.store.items()[0]["needs_review"] or 0), 0)
+
+    def test_appended_post_is_not_flagged(self):
+        self.settings.sources = [Source(key="@Abwaab_Iraq")]
+        self.push(self.message(mid=74, chat_id=777, username="Abwaab_Iraq",
+                               text=ABWAB_TEXT), uid=74)
+        row = self.store.items()[0]
+        self.assertEqual(int(row["needs_review"] or 0), 0)
+        self.assertEqual(int(row["composed"] or 0), 1)
+
+
 class SeenChatsTest(Base):
     """كل حساب يجي منّه منشور ينكتب، حتى لو مو مسجّل كمصدر (كشف أبواب)."""
 

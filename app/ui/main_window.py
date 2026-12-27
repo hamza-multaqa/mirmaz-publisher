@@ -301,6 +301,9 @@ class MainWindow(QWidget):
         self.chip_composed = Chip("بلوك التعريف من عندنا — دقّق", "warn")
         self.chip_composed.hide()
         top.addWidget(self.chip_composed, 0, Qt.AlignTop)
+        self.chip_review = Chip("ما عرفت أضيف بلوكنا — راجعه", "err")
+        self.chip_review.hide()
+        top.addWidget(self.chip_review, 0, Qt.AlignTop)
         self.chip_status = Chip("—", "muted")
         top.addWidget(self.chip_status, 0, Qt.AlignTop)
         cl.addLayout(top)
@@ -455,7 +458,13 @@ class MainWindow(QWidget):
         self.refresh()
         if data.get("edited_source"):
             return
-        self._set_status("online", "وصل منشور جديد — ناطرك بالمنشورات الواردة.")
+        if data.get("needs_review"):
+            self._set_status(
+                "online",
+                "وصل منشور ما عرفت أضيفله بلوكنا — ناطرك تراجعه بالمنشورات الواردة.",
+            )
+        else:
+            self._set_status("online", "وصل منشور جديد — ناطرك بالمنشورات الواردة.")
 
     def _on_post(self, result: dict) -> None:
         if result.get("status") == SENT:
@@ -526,7 +535,8 @@ class MainWindow(QWidget):
         self.chip_status.set_tone(tone)
         self.lbl_meta.setText("%s  ·  %s" % (_when(row.get("arrived_at", "")),
                                              row.get("source_label") or "مرمزان"))
-        self.chip_composed.setVisible(bool(row.get("composed")))
+        self.chip_composed.setVisible(bool(row.get("composed")) and not row.get("needs_review"))
+        self.chip_review.setVisible(bool(row.get("needs_review")))
         self.txt_final.setPlainText(row.get("text_final") or "")
         self._orig_text = row.get("text_original") or ""
         self._showing_orig = False
@@ -624,7 +634,7 @@ class MainWindow(QWidget):
         self.lst.clear()
         for row in rows:
             st, _tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
-            mark = " · من عندنا" if row.get("composed") else ""
+            mark = " · راجعه" if row.get("needs_review") else (" · من عندنا" if row.get("composed") else "")
             label = "%s\n%s · %s%s" % (
                 _short(row.get("text_final") or "بلا نص", 46),
                 _when(row.get("arrived_at", "")), st, mark,
@@ -688,7 +698,11 @@ class MainWindow(QWidget):
         body = QLabel(_short(row.get("text_final") or "", 130))
         body.setWordWrap(True)
         lay.addWidget(body)
-        if row.get("composed"):
+        if row.get("needs_review"):
+            note = muted("ما عرفت أضيف بلوكنا لهذا المنشور — راجعه بنفسك.")
+            note.setStyleSheet("color:%s; font-size:11px;" % C["err"])
+            lay.addWidget(note)
+        elif row.get("composed"):
             note = muted("بلوك التعريف من عندنا — دقّق النص قبل النشر.")
             note.setStyleSheet("color:%s; font-size:11px;" % C["warn"])
             lay.addWidget(note)

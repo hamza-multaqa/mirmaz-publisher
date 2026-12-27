@@ -152,6 +152,12 @@ def main() -> None:
               source_key="@Abwaab_Iraq", source_label="أبواب",
               arrived_at="2026-12-27 14:05:40", update_id=88,
               composed=True, block_used=abwab_block)
+    review_text = (
+        "منشور من مرمزان بلا سطور فراغات\n\nعرض على ملازم الصف السادس، التفاصيل بالصورة."
+    )
+    store.add("555:77", 555, 77, review_text, review_text, status="held",
+              source_key="@Mirmaz_Commercial", source_label="مرمزان التجاري",
+              arrived_at="2026-12-27 13:50:12", update_id=77, needs_review=True)
     old = build_caption(
         "ملزمة الرياضيات السادس العلمي — الطبعة الجديدة.\n\nللحجز والاستفسار:\n"
         "📱 معرّف تليكرام المكتبة:\n📱 رقم واتساب المكتبة:",
@@ -188,6 +194,9 @@ def main() -> None:
     if win.lst.count():
         win.lst.setCurrentRow(0)
     grab(win, "2-incoming.png")
+
+    win.lst.setCurrentRow(1)
+    grab(win, "2b-incoming-review.png")
 
     win._set_page(2)
     grab(win, "3-history.png")

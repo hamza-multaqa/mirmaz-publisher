@@ -60,6 +60,7 @@ _NEW_COLUMNS = (
     ("edited", "INTEGER DEFAULT 0"),
     ("composed", "INTEGER DEFAULT 0"),
     ("block_used", "TEXT"),
+    ("needs_review", "INTEGER DEFAULT 0"),
 )
 
 
@@ -209,6 +210,7 @@ class Store:
         entities: str = "",
         composed: bool = False,
         block_used: str = "",
+        needs_review: bool = False,
     ) -> bool:
         """يسجّل الرسالة. يرجع False إذا كانت مسجّلة من قبل (تكرار)."""
         with self._lock:
@@ -220,12 +222,12 @@ class Store:
                 self._exec(
                     "INSERT INTO items (key, chat_id, msg_id, arrived_at, text_original,"
                     " text_final, status, auto, source_key, source_label, update_id,"
-                    " file_id, entities, composed, block_used)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " file_id, entities, composed, block_used, needs_review)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (key, chat_id, msg_id, arrived_at or now_str(), text_original,
                      text_final, status, int(auto), source_key, source_label,
                      int(update_id) if update_id else None, file_id or "", entities or "",
-                     int(composed), block_used or ""),
+                     int(composed), block_used or "", int(bool(needs_review))),
                 )
             except sqlite3.IntegrityError:
                 return False
@@ -233,6 +235,9 @@ class Store:
 
     def set_media(self, key: str, path: str) -> None:
         self._exec("UPDATE items SET media_path = ? WHERE key = ?", (path, key))
+
+    def set_needs_review(self, key: str, value: bool) -> None:
+        self._exec("UPDATE items SET needs_review = ? WHERE key = ?", (int(bool(value)), key))
 
     def set_composed(self, key: str, value: bool) -> None:
         self._exec("UPDATE items SET composed = ? WHERE key = ?", (int(bool(value)), key))
@@ -244,12 +249,12 @@ class Store:
         self._exec("UPDATE items SET text_final = ?, edited = 1 WHERE key = ?", (text_final, key))
 
     def replace_from_source(self, key: str, text_original: str, text_final: str,
-                            block_used: str = "") -> None:
+                            block_used: str = "", needs_review: bool = False) -> None:
         """نص جديد جاي من المصدر نفسه (تعديل منشور) — مو تعديل المستخدم."""
         self._exec(
             "UPDATE items SET text_original = ?, text_final = ?, edited = 0,"
-            " block_used = ? WHERE key = ?",
-            (text_original, text_final, block_used, key),
+            " block_used = ?, needs_review = ? WHERE key = ?",
+            (text_original, text_final, block_used, int(bool(needs_review)), key),
         )
 
     def mark_sending(self, key: str) -> None:
