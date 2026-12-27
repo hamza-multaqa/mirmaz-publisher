@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from PySide6.QtCore import QThread, Signal
 
 from .bot_api import (ALLOWED_UPDATES, BotAPI, BotAPIError, NetworkError, ar_error)
+from . import proxy as proxymod
+from .netcheck import KIND_TEXT, explain, probe
 from .caption import compose_ex, rebase_entities
 from .config import Settings, Source
 from .paths import app_data_dir
@@ -55,6 +57,7 @@ class BotWorker(QThread):
     sig_check = Signal(dict)          # نتيجة الفحص
     sig_source = Signal(str)          # اسم المصدر
     sig_unknown = Signal(dict)        # منشور من حساب مو مسجّل كمصدر
+    sig_net = Signal(dict)            # نتيجة اختبار مسارات الاتصال
 
     def __init__(self, settings: Settings, store: Store):
         super().__init__()
@@ -65,6 +68,7 @@ class BotWorker(QThread):
         self._polling = False
         self._ready = False
         self._bot_id = 0
+        self._api_key = None
         self._conn: Dict[str, Any] = {}
 
     # ------------------------------------------------------------------
@@ -86,7 +90,7 @@ class BotWorker(QThread):
                             continue
                     self._poll_once()
                 except NetworkError as exc:
-                    self.sig_state.emit("offline", ar_error(exc))
+                    self.sig_state.emit("offline", self._net_message(exc))
                     self.msleep(6000)
                 except BotAPIError as exc:
                     self.sig_state.emit("error", ar_error(exc))
@@ -99,19 +103,32 @@ class BotWorker(QThread):
             self._polling = False
 
     def _client(self):
-        """عميل Bot API جاهز (نفس اللي بالخيط أو واحد جديد بنفس التوكن)."""
+        """عميل Bot API جاهز (نفس اللي بالخيط أو واحد جديد بنفس التوكن والبروكسي)."""
         token = self.settings.bot_token.strip()
         if not token:
             return None
-        if self._api is not None and self._api.token == token:
+        cfg = self.settings.proxy_config()
+        key = (token, cfg.url, cfg.username, cfg.password)
+        if (self._api is not None and self._api.token == token
+                and getattr(self._api, "proxy", None) == cfg and self._api_key in (None, key)):
             return self._api
-        return BotAPI(token)
+        self._api = BotAPI(token, proxy=cfg)
+        self._api_key = key
+        self._ready = False
+        return self._api
+
+    def _net_message(self, exc: Exception) -> str:
+        """رسالة عطل الشبكة مع تشخيص (هل النت شغّال؟ تليكرام يوصل؟) + تسجيل السبب."""
+        try:
+            diag = probe()
+        except Exception:  # noqa: BLE001
+            diag = {}
+        via = self._api.via() if self._api is not None else ""
+        log.error("عطل شبكة (%s): %r | %s", via, exc, diag)
+        return explain(exc, diag, via)
 
     def _ensure_api(self) -> None:
-        token = self.settings.bot_token.strip()
-        if self._api is None or self._api.token != token:
-            self._api = BotAPI(token)
-            self._ready = False
+        self._client()
 
     def _startup(self) -> bool:
         """يتأكد من التوكن والقناة، وبعدها يجيب اللي وصل وانت مسكّر."""
@@ -437,7 +454,7 @@ class BotWorker(QThread):
             self.store.finish(key, SENT, posted_msg_id=posted)
             log.info("نُشر %s -> %s (%s)", key, posted, label)
         except Exception as exc:  # noqa: BLE001
-            result["error"] = ar_error(exc)
+            result["error"] = ar_error(exc, via=self._api.via() if self._api else "")
             log.error("فشل النشر %s: %s", key, exc)
             self.store.finish(key, FAILED, error=result["error"])
         self.sig_post.emit(result)
@@ -447,6 +464,34 @@ class BotWorker(QThread):
     # ------------------------------------------------------------------
     def check(self) -> None:
         threading.Thread(target=self._check, daemon=True).start()
+
+    def test_connection(self) -> None:
+        """يجرّب كل مسارات الاتصال (اليدوي/بروكسي ويندوز/مباشر) ويقول شنو نجح."""
+        threading.Thread(target=self._test_connection, daemon=True).start()
+
+    def _test_connection(self) -> None:
+        s = self.settings
+        manual = proxymod.parse(s.proxy_url, s.proxy_user, s.proxy_pass)
+        cands = proxymod.candidates(s.proxy_mode, manual)
+        pac = proxymod.pac_url()
+        rows = []
+        for cfg in cands:
+            ok, kind, detail = proxymod.probe(cfg)
+            if ok:
+                text = "نجح ✓"
+            else:
+                text = "فشل — " + KIND_TEXT.get(kind, KIND_TEXT["other"])
+            rows.append({"label": cfg.label(), "ok": ok, "kind": kind, "text": text})
+            log.info("اختبار اتصال (%s): %s %s", cfg.label(), ok, kind)
+        best = next((r for r in rows if r["ok"]), None)
+        out = {
+            "rows": rows,
+            "ok": bool(best),
+            "best": best["label"] if best else "",
+            "pac": pac,
+            "mode": s.proxy_mode,
+        }
+        self.sig_net.emit(out)
 
     def _check_channel(self, quiet: bool = False) -> Dict[str, Any]:
         s = self.settings
@@ -523,16 +568,28 @@ class BotWorker(QThread):
         if api is None:
             out["token"] = {"ok": False, "state": "missing", "text": "ماكو توكن بعد."}
         else:
+            me = None
             try:
                 me = api.get_me()
+            except NetworkError as exc:
+                log.warning("فحص التوكن: عطل شبكة (%r) — نعيد المحاولة مرة وحدة", exc)
+                try:
+                    import time as _t
+
+                    _t.sleep(2)
+                    me = api.get_me()
+                except Exception as exc2:  # noqa: BLE001
+                    out["token"] = {"ok": False, "state": "err",
+                                    "text": self._net_message(exc2)}
+            except Exception as exc:  # noqa: BLE001
+                out["token"] = {"ok": False, "state": "err", "text": ar_error(exc)}
+            if me is not None:
                 self._bot_id = int(me.get("id") or 0)
                 out["token"] = {
                     "ok": True, "state": "ok",
                     "text": "التوكن شغّال ✓ — البوت @%s" % (me.get("username") or ""),
                 }
                 self.sig_me.emit("@" + (me.get("username") or ""))
-            except Exception as exc:  # noqa: BLE001
-                out["token"] = {"ok": False, "state": "err", "text": ar_error(exc)}
         out["connection"] = self._connection_state()
         try:
             out["channel"] = self._check_channel()

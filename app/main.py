@@ -29,6 +29,12 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     log = setup_logging()
     tls.enable_system_trust()
+    try:
+        import urllib.request as _ur
+
+        log.info("بروكسي النظام: %s", _ur.getproxies())
+    except Exception:
+        pass
     apply_theme(app)
 
     icon = QIcon(str(assets_dir() / "icon.png"))

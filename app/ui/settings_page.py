@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
+                               QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from ..caption import DEFAULT_BLOCK
 from ..config import DEFAULT_HANDLE, DEFAULT_SOURCE, DEFAULT_WHATSAPP, Settings, Source
@@ -169,6 +170,51 @@ class SettingsPage(QWidget):
         self._rebuild_sources()
         root.addWidget(c4)
 
+        # -- الشبكة / البروكسي
+        c7 = card(shadow=False)
+        v7 = QVBoxLayout(c7)
+        v7.setContentsMargins(16, 14, 16, 14)
+        v7.setSpacing(8)
+        head7 = QHBoxLayout()
+        head7.addWidget(h2("الشبكة (البروكسي)"))
+        head7.addStretch(1)
+        self.btn_net = button("اختبار الاتصال", "ghost")
+        self.btn_net.clicked.connect(self._test_net)
+        head7.addWidget(self.btn_net)
+        v7.addLayout(head7)
+        v7.addWidget(muted(
+            "إذا النت على جهازك يمرّ من بروكسي، البرنامج لازم يعرف. «تلقائي» ياخذ إعدادات ويندوز، "
+            "و«يدوي» تكتب العنوان بنفسك (مثل 192.168.1.10:8080)."
+        ))
+        rowm = QHBoxLayout()
+        self.cmb_mode = QComboBox()
+        for label, value in (("تلقائي من ويندوز", "auto"), ("بلا بروكسي (مباشر)", "direct"),
+                             ("يدوي", "manual")):
+            self.cmb_mode.addItem(label, value)
+        idx = max(0, self.cmb_mode.findData(self.settings.proxy_mode))
+        self.cmb_mode.setCurrentIndex(idx)
+        self.cmb_mode.currentIndexChanged.connect(self._sync_proxy_fields)
+        rowm.addWidget(self.cmb_mode, 1)
+        v7.addLayout(rowm)
+        f7 = QFormLayout()
+        f7.setSpacing(8)
+        self.in_proxy = QLineEdit(self.settings.proxy_url)
+        self.in_proxy.setPlaceholderText("192.168.1.10:8080")
+        self.in_proxy.setLayoutDirection(Qt.LeftToRight)
+        self.in_proxy_user = QLineEdit(self.settings.proxy_user)
+        self.in_proxy_user.setLayoutDirection(Qt.LeftToRight)
+        self.in_proxy_pass = QLineEdit(self.settings.proxy_pass)
+        self.in_proxy_pass.setEchoMode(QLineEdit.Password)
+        self.in_proxy_pass.setLayoutDirection(Qt.LeftToRight)
+        f7.addRow(muted("عنوان البروكسي"), self.in_proxy)
+        f7.addRow(muted("اسم المستخدم (اختياري)"), self.in_proxy_user)
+        f7.addRow(muted("كلمة السر (اختياري)"), self.in_proxy_pass)
+        v7.addLayout(f7)
+        self.lbl_net = muted("")
+        self.lbl_net.setWordWrap(True)
+        v7.addWidget(self.lbl_net)
+        root.addWidget(c7)
+
         # -- محادثات شافها البوت
         c6 = card(shadow=False)
         v6 = QVBoxLayout(c6)
@@ -221,6 +267,7 @@ class SettingsPage(QWidget):
         foot.addWidget(self.btn_save)
         root.addLayout(foot)
         root.addStretch(1)
+        self._sync_proxy_fields()
         self._rebuild_seen()
 
     # ------------------------------------------------------------------
@@ -283,6 +330,31 @@ class SettingsPage(QWidget):
         self.settings.sources.append(Source(key=key))
         self.in_new_source.clear()
         self._rebuild_sources()
+
+    # -- البروكسي ---------------------------------------------------------
+    def _sync_proxy_fields(self) -> None:
+        manual = self.cmb_mode.currentData() == "manual"
+        for w in (self.in_proxy, self.in_proxy_user, self.in_proxy_pass):
+            w.setEnabled(manual)
+
+    def _test_net(self) -> None:
+        self.btn_net.setEnabled(False)
+        self.lbl_net.setText("جاري الاختبار… (تليكرام، بروكسي ويندوز، والمباشر)")
+        self.worker.test_connection()
+
+    def on_net(self, result: dict) -> None:
+        self.btn_net.setEnabled(True)
+        lines = []
+        for row in result.get("rows") or []:
+            lines.append("%s: %s" % (row.get("label"), row.get("text")))
+        if result.get("pac"):
+            lines.append("ملاحظة: ويندوز يستعمل سكربت بروكسي (PAC): %s — اكتب عنوان البروكسي يدوياً."
+                         % result["pac"])
+        if result.get("ok"):
+            head = "أفضل مسار: %s ✓" % result.get("best")
+        else:
+            head = "ما نجح أي مسار — شوف السبب تحت."
+        self.lbl_net.setText(head + ("\n" + "\n".join(lines) if lines else ""))
 
     # -- المحادثات اللي شافها البوت --------------------------------------
     def _rebuild_seen(self) -> None:
@@ -364,6 +436,10 @@ class SettingsPage(QWidget):
         s.target_channel = self.in_channel.text().strip()
         s.handle = self.in_handle.text().strip() or DEFAULT_HANDLE
         s.whatsapp = self.in_wa.text().strip() or DEFAULT_WHATSAPP
+        s.proxy_mode = self.cmb_mode.currentData() or "auto"
+        s.proxy_url = self.in_proxy.text().strip()
+        s.proxy_user = self.in_proxy_user.text().strip()
+        s.proxy_pass = self.in_proxy_pass.text()
         s.auto_publish = self.sw_auto.isChecked()
         s.autostart = self.sw_start.isChecked()
         if not s.sources:

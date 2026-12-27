@@ -384,6 +384,7 @@ class MainWindow(QWidget):
         w.sig_check.connect(self._on_check)
         w.sig_source.connect(self._on_source)
         w.sig_unknown.connect(self._on_unknown)
+        w.sig_net.connect(self.settings_page.on_net)
         self.btn_check.clicked.connect(self.open_checklist)
         self.btn_send.clicked.connect(self._send_current)
         self.btn_ignore.clicked.connect(self._ignore_current)

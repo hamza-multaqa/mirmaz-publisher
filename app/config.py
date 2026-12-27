@@ -60,6 +60,12 @@ class Settings:
     handle: str = DEFAULT_HANDLE
     whatsapp: str = DEFAULT_WHATSAPP
 
+    # الشبكة: auto = بروكسي ويندوز، direct = بلا بروكسي، manual = اللي مكتوب تحت
+    proxy_mode: str = "auto"
+    proxy_url: str = ""
+    proxy_user: str = ""
+    proxy_pass: str = ""
+
     auto_publish: bool = False
     autostart: bool = False
 
@@ -143,6 +149,25 @@ class Settings:
 
     def source_keys(self) -> List[str]:
         return [s.key.strip().lstrip("@").lower() for s in self.enabled_sources()]
+
+    def proxy_config(self):
+        """إعداد البروكسي الفعلي حسب الوضع المختار."""
+        from . import proxy as proxymod
+
+        if self.proxy_mode == "direct":
+            return proxymod.ProxyConfig()
+        if self.proxy_mode == "manual":
+            return proxymod.parse(self.proxy_url, self.proxy_user, self.proxy_pass)
+        url = proxymod.system_proxy()
+        return proxymod.ProxyConfig(url=url, username=self.proxy_user, password=self.proxy_pass)
+
+    def proxy_label(self) -> str:
+        cfg = self.proxy_config()
+        if cfg.url:
+            return cfg.label()
+        if self.proxy_mode == "auto":
+            return "مباشر (ماكو بروكسي بويندوز)"
+        return "مباشر"
 
     def contact_for(self, src: Optional[Source]) -> tuple[str, str]:
         """المعرّف والرقم المستخدمين لهذا المصدر (وإذا ما عنده، العام)."""

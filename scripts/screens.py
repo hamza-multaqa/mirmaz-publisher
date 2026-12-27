@@ -49,6 +49,7 @@ class FakeWorker(QObject):
     sig_check = Signal(dict)
     sig_source = Signal(str)
     sig_unknown = Signal(dict)
+    sig_net = Signal(dict)
 
     def __init__(self):
         super().__init__()
@@ -68,6 +69,16 @@ class FakeWorker(QObject):
 
     def check(self):
         self.sig_check.emit(self.check_result)
+
+    def test_connection(self):
+        self.sig_net.emit({
+            "rows": [
+                {"label": "بروكسي 192.168.1.10:8080", "ok": True, "text": "نجح ✓"},
+                {"label": "مباشر", "ok": False,
+                 "text": "فشل — تليكرام ما رد بالوقت المحدد — النت بطيء أو الاتصال محجوب."},
+            ],
+            "ok": True, "best": "بروكسي 192.168.1.10:8080", "pac": "", "mode": "auto",
+        })
 
     def stop(self):
         pass
@@ -202,6 +213,14 @@ def main() -> None:
     grab(win, "3-history.png")
 
     win._set_page(3)
+    win.settings_page.on_net({
+        "rows": [
+            {"label": "بروكسي 192.168.1.10:8080", "ok": True, "text": "نجح ✓"},
+            {"label": "مباشر", "ok": False,
+             "text": "فشل — تليكرام ما رد بالوقت المحدد — النت بطيء أو الاتصال محجوب."},
+        ],
+        "ok": True, "best": "بروكسي 192.168.1.10:8080", "pac": "", "mode": "auto",
+    })
     grab(win, "4-settings.png")
     # نفس الصفحة بس نازلة للأسفل (المصادر + محادثات شافها البوت)
     for area in win.settings_page.findChildren(type(win.history_area)):

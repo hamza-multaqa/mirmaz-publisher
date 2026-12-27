@@ -13,6 +13,8 @@ from typing import Any, Dict, Optional, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from . import proxy as proxymod
+
 API_BASE = "https://api.telegram.org"
 FILE_BASE = "https://api.telegram.org/file"
 
@@ -70,17 +72,12 @@ def _tls_error(reason: Any) -> TlsError:
     return TlsError(str(reason or ""))
 
 
-TLS_MSG = ("ما نگدر نتحقق من شهادة تليكرام — برنامج حماية (Kaspersky أو مثله) يعترض "
-           "الاتصال. أضف البرنامج للاستثناءات أو طفّي «فحص HTTPS»، وجرّب مرة ثانية.")
-NET_MSG = "ما وصلنا لتليكرام. تأكد من النت (أو من برنامج الحماية) وجرّب مرة ثانية."
-
-
-def ar_error(exc: Exception) -> str:
+def ar_error(exc: Exception, via: str = "") -> str:
     """رسالة عربية مفهومة لأي خطأ يطلع من Bot API."""
-    if _is_tls(exc):
-        return TLS_MSG
-    if isinstance(exc, NetworkError):
-        return NET_MSG
+    if isinstance(exc, (NetworkError, OSError, TimeoutError)) or _is_tls(exc):
+        from .netcheck import explain  # noqa: PLC0415
+
+        return explain(exc, via=via)
     if isinstance(exc, BotAPIError):
         d = (exc.description or "").lower()
         if exc.code == 401 or "unauthorized" in d:
@@ -110,9 +107,15 @@ def ar_error(exc: Exception) -> str:
 class BotAPI:
     """نداءات Bot API. التوكن يبقى داخل هذا الكائن."""
 
-    def __init__(self, token: str, timeout: int = 35):
+    def __init__(self, token: str, timeout: int = 35,
+                 proxy: Optional["proxymod.ProxyConfig"] = None):
         self.token = (token or "").strip()
         self.timeout = timeout
+        self.proxy = proxy or proxymod.ProxyConfig()
+        self._opener = proxymod.opener(self.proxy)
+
+    def via(self) -> str:
+        return self.proxy.label()
 
     # -- أساس -------------------------------------------------------------
     def _clean(self, text: str) -> str:
@@ -149,7 +152,7 @@ class BotAPI:
             headers["Content-Type"] = "application/json"
         req = Request(self._url(method), data=body, headers=headers)
         try:
-            with urlopen(req, timeout=timeout or self.timeout) as resp:
+            with self._opener.open(req, timeout=timeout or self.timeout) as resp:
                 return self._parse(resp.read())
         except HTTPError as exc:
             raw = b""
@@ -234,7 +237,7 @@ class BotAPI:
             raise BotAPIError(0, "ماكو ملف بهذي الرسالة.")
         url = "%s/bot%s/%s" % (FILE_BASE, self.token, file_path)
         try:
-            with urlopen(Request(url), timeout=90) as resp:
+            with self._opener.open(Request(url), timeout=90) as resp:
                 data = resp.read(max_bytes + 1)
         except HTTPError as exc:
             raise BotAPIError(exc.code, "ما نزلت الصورة من تليكرام.")

@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("APPDATA", tempfile.mkdtemp())
 
 from app.bot_worker import BotWorker  # noqa: E402
+from app.proxy import ProxyConfig  # noqa: E402
 from app.config import Settings, Source  # noqa: E402
 from app.store import FAILED, HELD, IGNORED, SENT, Store  # noqa: E402
 
@@ -24,6 +25,10 @@ SRC_TEXT = (
 
 class FakeAPI:
     token = "123:abc"
+    proxy = ProxyConfig()
+
+    def via(self):
+        return "مباشر"
 
     def __init__(self):
         self.sent = []
