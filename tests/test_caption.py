@@ -5,7 +5,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.caption import build_caption, norm_handle, rebase_entities  # noqa: E402
+from app.caption import (DEFAULT_BLOCK, build_caption, compose, norm_handle,  # noqa: E402
+                         rebase_entities)
 
 # النص كما يوصل من @Mirmaz_Commercial (من صورة IMG_9270)
 SRC = (
@@ -69,19 +70,18 @@ class TestCaption(unittest.TestCase):
         self.assertEqual(once, twice)
 
     def test_missing_labels_with_hashtags(self):
+        """بلا عنوان: البلوك ينضاف بنهاية المنشور، والوسوم تبقى مثل ما هي."""
         src = "منشور بدون لابلز\n\n#وسم_اول\n#وسم_ثاني"
         out = build_caption(src, H, P)
-        self.assertEqual(
-            out,
-            "منشور بدون لابلز\n\nللحجز والاستفسار:\n"
-            "📱 معرّف تليكرام المكتبة: @mlq_tb\n"
-            "📱 رقم واتساب المكتبة: 07721355700\n#وسم_اول\n#وسم_ثاني",
-        )
+        self.assertTrue(out.startswith(src))
+        self.assertTrue(out.endswith(
+            "\n\nللحجز والاستفسار:\n📱 معرّف تليكرام المكتبة: @mlq_tb\n"
+            "📱 رقم واتساب المكتبة: 07721355700"))
 
     def test_missing_labels_no_hashtags(self):
         src = "منشور بسيط"
         out = build_caption(src, H, P)
-        self.assertTrue(out.startswith("منشور بسيط\nللحجز والاستفسار:\n"))
+        self.assertTrue(out.startswith("منشور بسيط\n\nللحجز والاستفسار:\n"))
         self.assertTrue(out.endswith("07721355700"))
 
     def test_heading_present_labels_missing(self):
@@ -168,6 +168,61 @@ class TestEntities(unittest.TestCase):
     def test_empty_entities(self):
         self.assertEqual(rebase_entities([], "a", "b", H, P), [])
         self.assertEqual(rebase_entities(None, "a", "b", H, P), [])
+
+
+
+ABWAB = (
+    "السادس مينرادله أمنيات ينرادله أبواب 🎁\n"
+    "\n"
+    "يعلن الوكيل الحصري لمنصة أبواب 💛عن العرض الختامي للسنة على دورات السادس الإعدادي، "
+    "ولمدة 7 أيام فقط⚡️\n"
+    "\n"
+    "150 ألف بدل 350 ألف ♦️للمادة الواحدة\n"
+    "\n"
+    "الفرصة بعدها موجودة والوقت الباقي تگدر تلحگ بي المنهج وتوصل للوزاري وانت مسيطر 🔥"
+)
+
+
+class TestCompose(unittest.TestCase):
+    """منشورات أبواب: ماكو فراغات — ينضاف بلوك بنهاية النص، والنص الأصلي ما ينلمس."""
+
+    def test_mirmaz_uses_fill(self):
+        out, how = compose(SRC, H, P)
+        self.assertEqual(how, "fill")
+        self.assertEqual(out, EXPECTED)
+
+    def test_abwab_appends_block_and_keeps_text(self):
+        out, how = compose(ABWAB, H, P)
+        self.assertEqual(how, "append")
+        self.assertTrue(out.startswith(ABWAB))          # ولا حرف انغيّر
+        self.assertTrue(out.endswith(
+            "للحجز والاستفسار:\n📱 معرّف تليكرام المكتبة: @mlq_tb\n"
+            "📱 رقم واتساب المكتبة: 07721355700"))
+        self.assertIn("\n\nللحجز", out)
+
+    def test_abwab_without_trailing_newline(self):
+        src = "نص بلا نهاية سطر"
+        out, _ = compose(src, H, P)
+        self.assertTrue(out.startswith(src + "\n\nللحجز والاستفسار:"))
+
+    def test_abwab_keeps_existing_blank_end(self):
+        src = "نص\n\n"
+        out, _ = compose(src, H, P)
+        self.assertTrue(out.startswith(src + "للحجز والاستفسار:"))
+
+    def test_append_can_be_turned_off(self):
+        out, how = compose(ABWAB, H, P, "", False)
+        self.assertEqual(how, "untouched")
+        self.assertEqual(out, ABWAB)
+
+    def test_custom_block_per_source(self):
+        out, how = compose("منشور ثاني", H, P, "تواصل وياي:\n{handle} — {phone}")
+        self.assertEqual(how, "append")
+        self.assertTrue(out.endswith("تواصل وياي:\n@mlq_tb — 07721355700"))
+
+    def test_default_block_has_both_placeholders(self):
+        self.assertIn("{handle}", DEFAULT_BLOCK)
+        self.assertIn("{phone}", DEFAULT_BLOCK)
 
 
 if __name__ == "__main__":

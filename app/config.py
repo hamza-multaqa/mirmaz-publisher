@@ -29,6 +29,10 @@ class Source:
     enabled: bool = True
     handle: str = ""              # اختياري: معرّف خاص بهذا المصدر
     whatsapp: str = ""            # اختياري: رقم خاص بهذا المصدر
+    # بلوك التعريف اللي ينضاف بنهاية المنشورات اللي ما بيها فراغات (مثل أبواب).
+    # فاضي = البلوك الافتراضي، وappend_block=False يعني لا تضيف شي.
+    block: str = ""
+    append_block: bool = True
 
     def display(self) -> str:
         return self.label or self.key.lstrip("@")

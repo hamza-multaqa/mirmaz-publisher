@@ -121,7 +121,7 @@ class MainWindow(QWidget):
         self.stack.addWidget(self._build_history())
         self.settings_page = SettingsPage(
             self.settings, self.worker, on_saved=self._on_settings_saved,
-            on_check=self.open_checklist,
+            on_check=self.open_checklist, store=self.store,
         )
         self.stack.addWidget(self.settings_page)
         root.addWidget(self.stack, 1)
@@ -298,6 +298,9 @@ class MainWindow(QWidget):
         top = QHBoxLayout()
         self.lbl_meta = muted("اختار منشور من القائمة")
         top.addWidget(self.lbl_meta, 1)
+        self.chip_composed = Chip("بلوك التعريف من عندنا — دقّق", "warn")
+        self.chip_composed.hide()
+        top.addWidget(self.chip_composed, 0, Qt.AlignTop)
         self.chip_status = Chip("—", "muted")
         top.addWidget(self.chip_status, 0, Qt.AlignTop)
         cl.addLayout(top)
@@ -377,6 +380,7 @@ class MainWindow(QWidget):
         w.sig_post.connect(self._on_post)
         w.sig_check.connect(self._on_check)
         w.sig_source.connect(self._on_source)
+        w.sig_unknown.connect(self._on_unknown)
         self.btn_check.clicked.connect(self.open_checklist)
         self.btn_send.clicked.connect(self._send_current)
         self.btn_ignore.clicked.connect(self._ignore_current)
@@ -433,6 +437,19 @@ class MainWindow(QWidget):
 
     def _on_source(self, name: str) -> None:
         self._source = name
+
+    def _on_unknown(self, info: dict) -> None:
+        who = info.get("name") or ""
+        user = info.get("username") or ""
+        label = ("%s (@%s)" % (who, user)) if who and user else (user or who or "حساب")
+        self._set_status(
+            "online",
+            "وصل منشور من %s — مو مسجّل كمصدر. ضيفه من الإعدادات ← محادثات شافها البوت." % label,
+        )
+        try:
+            self.settings_page._rebuild_seen()
+        except Exception:
+            pass
 
     def _on_item(self, data: dict) -> None:
         self.refresh()
@@ -509,6 +526,7 @@ class MainWindow(QWidget):
         self.chip_status.set_tone(tone)
         self.lbl_meta.setText("%s  ·  %s" % (_when(row.get("arrived_at", "")),
                                              row.get("source_label") or "مرمزان"))
+        self.chip_composed.setVisible(bool(row.get("composed")))
         self.txt_final.setPlainText(row.get("text_final") or "")
         self._orig_text = row.get("text_original") or ""
         self._showing_orig = False
@@ -606,9 +624,10 @@ class MainWindow(QWidget):
         self.lst.clear()
         for row in rows:
             st, _tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
-            label = "%s\n%s · %s" % (
+            mark = " · من عندنا" if row.get("composed") else ""
+            label = "%s\n%s · %s%s" % (
                 _short(row.get("text_final") or "بلا نص", 46),
-                _when(row.get("arrived_at", "")), st,
+                _when(row.get("arrived_at", "")), st, mark,
             )
             item = QListWidgetItem(label)
             item.setTextAlignment(Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter)
@@ -669,6 +688,10 @@ class MainWindow(QWidget):
         body = QLabel(_short(row.get("text_final") or "", 130))
         body.setWordWrap(True)
         lay.addWidget(body)
+        if row.get("composed"):
+            note = muted("بلوك التعريف من عندنا — دقّق النص قبل النشر.")
+            note.setStyleSheet("color:%s; font-size:11px;" % C["warn"])
+            lay.addWidget(note)
         if row.get("error"):
             err = muted(_short(row["error"], 90))
             err.setStyleSheet("color:%s; font-size:11px;" % C["err"])

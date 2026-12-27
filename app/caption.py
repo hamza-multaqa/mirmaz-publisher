@@ -48,6 +48,9 @@ TG_LABEL = "📱 معرّف تليكرام المكتبة:"
 WA_LABEL = "📱 رقم واتساب المكتبة:"
 HEAD_LINE = "للحجز والاستفسار:"
 
+# البلوك الافتراضي: ينضاف بنهاية المنشورات اللي ما بيها فراغات أصلاً (مثل منشورات أبواب)
+DEFAULT_BLOCK = "\n".join([HEAD_LINE, TG_LABEL + " {handle}", WA_LABEL + " {phone}"])
+
 
 def norm_handle(value: str) -> str:
     v = (value or "").strip()
@@ -175,8 +178,12 @@ def _nl(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 
 
-def _compute_edits(text: str, handle: str, phone: str) -> List[_Edit]:
-    """كل التعديلات المطلوبة على النص (تُستخدم للنص والتنسيقات سوية)."""
+def _compute_edits(text: str, handle: str, phone: str,
+                   block_text: str = "") -> List[_Edit]:
+    """كل التعديلات المطلوبة على النص (تُستخدم للنص والتنسيقات سوية).
+
+    block_text: بلوك التعريف الجاهز (نص) اللي ينضاف إذا المنشور ما بيه فراغات.
+    """
     handle = norm_handle(handle)
     phone = norm_phone(phone)
     spans = _line_spans(text)
@@ -198,38 +205,103 @@ def _compute_edits(text: str, handle: str, phone: str) -> List[_Edit]:
         edits.append(_Edit(tg[2], tg[1], " " + handle))
     if wa and phone:
         edits.append(_Edit(wa[2], wa[1], " " + phone))
-    # سطر ناقص: نضيفه جنب أخوه
     if tg and not wa and phone:
         edits.append(_Edit(tg[1], tg[1], nl + WA_LABEL + " " + phone))
     if wa and not tg and handle:
         edits.append(_Edit(wa[0], wa[0], TG_LABEL + " " + handle + nl))
-    if not tg and not wa:
-        block_lines = []
-        if _find_head(text, spans) is None:
-            block_lines.append(HEAD_LINE)
+    if tg or wa:
+        return edits
+
+    # ماكو فراغات (منشورات أبواب وأمثالها): بلوك التعريف
+    head_at = _find_head(text, spans)
+    block = block_text or ""
+    if block:
+        if head_at is not None:
+            first, _sep, rest = block.partition("\n")
+            view, _idx = _normalized_view(first, 0, len(first))
+            if _RE_HEAD.search(view):
+                block = rest          # العنوان موجود أصلاً، ما نكرره
+    else:
+        lines = []
+        if head_at is None:
+            lines.append(HEAD_LINE)
         if handle:
-            block_lines.append(TG_LABEL + " " + handle)
+            lines.append(TG_LABEL + " " + handle)
         if phone:
-            block_lines.append(WA_LABEL + " " + phone)
-        block = nl.join(block_lines)
-        ht = _find_first_hashtag_line(text, spans)
-        if ht is not None:
-            edits.append(_Edit(ht, ht, block + nl))
-        else:
-            if text and not text.endswith(("\n", "\r")):
-                block = nl + block
-            edits.append(_Edit(len(text), len(text), block))
+            lines.append(WA_LABEL + " " + phone)
+        block = nl.join(lines)
+    block = block.strip("\n").rstrip()
+    if not block:
+        return edits
+    if head_at is not None:
+        head_end = next((le for (ls, le) in spans if ls == head_at), len(text))
+        edits.append(_Edit(head_end, head_end, nl + block))
+        return edits
+    prefix = ""
+    if text:
+        prefix = "" if text.endswith(nl + nl) else (nl if text.endswith(nl) else nl + nl)
+    edits.append(_Edit(len(text), len(text), prefix + block))
     return edits
 
 
-def build_caption(text: str, handle: str, phone: str) -> str:
-    """يرجع النص النهائي مع تعبئة المعرّف والرقم."""
+def render_block(template: str, handle: str, phone: str) -> str:
+    """يحوّل قالب البلوك لنص جاهز (بلا لمس نص المنشور نفسه)."""
+    t = template or ""
+    if not t.strip():
+        return ""
+    t = t.replace("{handle}", norm_handle(handle) or "").replace("{phone}", norm_phone(phone) or "")
+    return t.strip("\n").rstrip()
+
+
+def _append_sep(text: str) -> str:
+    if not text:
+        return ""
+    if text.endswith("\n\n"):
+        return ""
+    if text.endswith("\n"):
+        return "\n"
+    return "\n\n"
+
+
+def compose_ex(text: str, handle: str, phone: str, block: str = "",
+               append_block: bool = True) -> tuple:
+    """يرجع (النص النهائي، الطريقة).
+
+    الطريقة:
+      fill      — لقى سطور «معرّف تليكرام المكتبة / رقم واتساب المكتبة» وعبّاهن (منشورات مرمزان)
+      append    — ماكو فراغات، فانضاف بلوك التعريف بنهاية النص (منشورات أبواب) — يحتاج تدقيق
+      untouched — ماكو لا فراغات ولا بلوك مفعّل، النص مثل ما هو
+    """
     text = text or ""
     handle = norm_handle(handle)
     phone = norm_phone(phone)
     if not handle and not phone:
-        return text
-    return _apply(text, _compute_edits(text, handle, phone))
+        return text, "untouched"
+    spans = _line_spans(text)
+    has_labels = False
+    for (ls, le) in spans:
+        if _label_hit(text, ls, le, _RE_TG) or _label_hit(text, ls, le, _RE_WA):
+            has_labels = True
+            break
+    if has_labels:
+        return _apply(text, _compute_edits(text, handle, phone)), "fill", ""
+    body = render_block(block or DEFAULT_BLOCK, handle, phone) if append_block else ""
+    if not body:
+        return text, "untouched", ""
+    return _apply(text, _compute_edits(text, handle, phone, body)), "append", body
+
+
+def compose(text: str, handle: str, phone: str, block: str = "",
+            append_block: bool = True) -> tuple:
+    """(النص النهائي، الطريقة) — التفاصيل بـcompose_ex."""
+    out, how, _used = compose_ex(text, handle, phone, block, append_block)
+    return out, how
+
+
+def build_caption(text: str, handle: str, phone: str, block: str = "",
+                  append_block: bool = True) -> str:
+    """يرجع النص النهائي مع تعبئة المعرّف والرقم (أو بلوك التعريف بنهاية النص)."""
+    return compose(text, handle, phone, block, append_block)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -266,11 +338,12 @@ def py_to_u16(text: str, idx: int) -> int:
     return sum(_u16_len(ch) for ch in text[:idx])
 
 
-def rebase_entities(entities, original: str, new_text: str, handle: str, phone: str):
+def rebase_entities(entities, original: str, new_text: str, handle: str, phone: str,
+                    block_text: str = ""):
     """يرجع entities بصيغة Bot API بعد ما تزيح مواقعها على النص الجديد."""
     if not entities:
         return []
-    edits = _compute_edits(original, handle, phone)
+    edits = _compute_edits(original, handle, phone, block_text)
     out = []
     for ent in entities:
         if not isinstance(ent, dict):

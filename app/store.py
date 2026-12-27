@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
 CREATE INDEX IF NOT EXISTS idx_items_arrived ON items(arrived_at);
+CREATE TABLE IF NOT EXISTS seen_chats (
+    chat_id    INTEGER PRIMARY KEY,
+    username   TEXT,
+    name       TEXT,
+    first_seen TEXT,
+    last_seen  TEXT,
+    msg_count  INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS kv (
     k TEXT PRIMARY KEY,
     v TEXT
@@ -50,6 +58,8 @@ _NEW_COLUMNS = (
     ("file_id", "TEXT"),
     ("entities", "TEXT"),
     ("edited", "INTEGER DEFAULT 0"),
+    ("composed", "INTEGER DEFAULT 0"),
+    ("block_used", "TEXT"),
 )
 
 
@@ -95,6 +105,37 @@ class Store:
 
     def kv_set(self, key: str, value) -> None:
         self._exec("INSERT OR REPLACE INTO kv(k, v) VALUES(?, ?)", (key, str(value)))
+
+    # -- المحادثات اللي شافها البوت ---------------------------------------
+    def remember_chat(self, chat_id: int, username: str, name: str,
+                      when: Optional[str] = None) -> None:
+        """يسجّل أي محادثة يجي منها منشور — حتى نعرف منو المصادر الحقيقية."""
+        if not chat_id:
+            return
+        when = when or now_str()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT chat_id FROM seen_chats WHERE chat_id = ?", (int(chat_id),)
+            ).fetchone()
+            if row:
+                self._exec(
+                    "UPDATE seen_chats SET username = ?, name = ?, last_seen = ?,"
+                    " msg_count = msg_count + 1 WHERE chat_id = ?",
+                    (username or "", name or "", when, int(chat_id)),
+                )
+            else:
+                self._exec(
+                    "INSERT INTO seen_chats (chat_id, username, name, first_seen, last_seen,"
+                    " msg_count) VALUES (?,?,?,?,?,1)",
+                    (int(chat_id), username or "", name or "", when, when),
+                )
+
+    def seen_chats(self, limit: int = 50) -> List[Dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM seen_chats ORDER BY last_seen DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # -- الاستعلام --------------------------------------------------------
     def is_known(self, key: str) -> bool:
@@ -166,6 +207,8 @@ class Store:
         update_id: Optional[int] = None,
         file_id: str = "",
         entities: str = "",
+        composed: bool = False,
+        block_used: str = "",
     ) -> bool:
         """يسجّل الرسالة. يرجع False إذا كانت مسجّلة من قبل (تكرار)."""
         with self._lock:
@@ -177,11 +220,12 @@ class Store:
                 self._exec(
                     "INSERT INTO items (key, chat_id, msg_id, arrived_at, text_original,"
                     " text_final, status, auto, source_key, source_label, update_id,"
-                    " file_id, entities)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " file_id, entities, composed, block_used)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (key, chat_id, msg_id, arrived_at or now_str(), text_original,
                      text_final, status, int(auto), source_key, source_label,
-                     int(update_id) if update_id else None, file_id or "", entities or ""),
+                     int(update_id) if update_id else None, file_id or "", entities or "",
+                     int(composed), block_used or ""),
                 )
             except sqlite3.IntegrityError:
                 return False
@@ -190,17 +234,22 @@ class Store:
     def set_media(self, key: str, path: str) -> None:
         self._exec("UPDATE items SET media_path = ? WHERE key = ?", (path, key))
 
+    def set_composed(self, key: str, value: bool) -> None:
+        self._exec("UPDATE items SET composed = ? WHERE key = ?", (int(bool(value)), key))
+
     def set_file_id(self, key: str, file_id: str) -> None:
         self._exec("UPDATE items SET file_id = ? WHERE key = ?", (file_id or "", key))
 
     def update_text(self, key: str, text_final: str) -> None:
         self._exec("UPDATE items SET text_final = ?, edited = 1 WHERE key = ?", (text_final, key))
 
-    def replace_from_source(self, key: str, text_original: str, text_final: str) -> None:
+    def replace_from_source(self, key: str, text_original: str, text_final: str,
+                            block_used: str = "") -> None:
         """نص جديد جاي من المصدر نفسه (تعديل منشور) — مو تعديل المستخدم."""
         self._exec(
-            "UPDATE items SET text_original = ?, text_final = ?, edited = 0 WHERE key = ?",
-            (text_original, text_final, key),
+            "UPDATE items SET text_original = ?, text_final = ?, edited = 0,"
+            " block_used = ? WHERE key = ?",
+            (text_original, text_final, block_used, key),
         )
 
     def mark_sending(self, key: str) -> None:

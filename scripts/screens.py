@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QObject, Qt, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from app.caption import build_caption  # noqa: E402
+from app.caption import build_caption, compose_ex  # noqa: E402
 from app.config import Settings, Source  # noqa: E402
 from app.store import Store  # noqa: E402
 from app.ui.checklist import ChecklistDialog  # noqa: E402
@@ -48,6 +48,7 @@ class FakeWorker(QObject):
     sig_post = Signal(dict)
     sig_check = Signal(dict)
     sig_source = Signal(str)
+    sig_unknown = Signal(dict)
 
     def __init__(self):
         super().__init__()
@@ -113,7 +114,10 @@ def main() -> None:
     settings.target_channel = "@m_almultaqa"
     settings.target_title = "مكتبة الملتقى / الموصل"
     settings.setup_done = True
-    settings.sources = [Source(key="@Mirmaz_Commercial", label="مرمزان التجاري")]
+    settings.sources = [
+        Source(key="@Mirmaz_Commercial", label="مرمزان التجاري"),
+        Source(key="@Abwaab_Iraq", label="أبواب"),
+    ]
 
     data_dir = Path(os.environ["APPDATA"]) / "MultaqaPublisher"
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -134,6 +138,20 @@ def main() -> None:
               source_label="مرمزان التجاري", arrived_at="2026-12-27 11:20:02",
               update_id=430)
     store.set_media("9001:430", img)
+    abwab_src = (
+        "السادس مينرادله أمنيات ينرادله أبواب 🎁\n\n"
+        "يعلن الوكيل الحصري لمنصة أبواب 💛عن العرض الختامي للسنة على دورات السادس الإعدادي،"
+        " ولمدة 7 أيام فقط⚡️\n\n"
+        "150 ألف بدل 350 ألف ♦️للمادة الواحدة\n\n"
+        "الفرصة بعدها موجودة والوقت الباقي تگدر تلحگ بي المنهج وتوصل للوزاري وانت مسيطر 🔥"
+    )
+    abwab_final, _how, abwab_block = compose_ex(
+        abwab_src, settings.handle, settings.whatsapp, "", True
+    )
+    store.add("777:88", 777, 88, abwab_src, abwab_final, status="held",
+              source_key="@Abwaab_Iraq", source_label="أبواب",
+              arrived_at="2026-12-27 14:05:40", update_id=88,
+              composed=True, block_used=abwab_block)
     old = build_caption(
         "ملزمة الرياضيات السادس العلمي — الطبعة الجديدة.\n\nللحجز والاستفسار:\n"
         "📱 معرّف تليكرام المكتبة:\n📱 رقم واتساب المكتبة:",
@@ -150,6 +168,11 @@ def main() -> None:
     store.finish("9001:399", "failed", error="البوت ما عنده صلاحية ينشر بالقناة. خليه أدمن بيها.")
     store.add("9001:390", 9001, 390, "x", old, status="ignored", source_label="مرمزان التجاري",
               arrived_at="2026-12-25 09:10:00", update_id=390)
+
+    store.remember_chat(555, "Mirmaz_Commercial", "مرمزان التجاري", "2026-12-27 13:42:11")
+    store.remember_chat(555, "Mirmaz_Commercial", "مرمزان التجاري", "2026-12-27 11:20:02")
+    store.remember_chat(777, "Abwaab_Iraq", "أبواب", "2026-12-27 14:05:40")
+    store.remember_chat(888, "abwaab_mosul", "أبواب — الموصول", "2026-12-27 12:31:05")
 
     worker = FakeWorker()
     win = MainWindow(settings, store, worker)
@@ -171,6 +194,11 @@ def main() -> None:
 
     win._set_page(3)
     grab(win, "4-settings.png")
+    # نفس الصفحة بس نازلة للأسفل (المصادر + محادثات شافها البوت)
+    for area in win.settings_page.findChildren(type(win.history_area)):
+        bar = area.verticalScrollBar()
+        bar.setValue(bar.maximum())
+    grab(win, "4b-settings-sources.png")
 
     dlg = ChecklistDialog(settings, worker, None)
     dlg.resize(600, 660)

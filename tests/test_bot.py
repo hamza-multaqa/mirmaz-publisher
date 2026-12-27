@@ -227,6 +227,68 @@ class PublishTest(Base):
         self.assertEqual(self.store.get(key)["status"], SENT)
 
 
+ABWAB_TEXT = (
+    "السادس مينرادله أمنيات ينرادله أبواب 🎁\n\n"
+    "يعلن الوكيل الحصري لمنصة أبواب 💛عن العرض الختامي للسنة على دورات السادس الإعدادي.\n\n"
+    "الفرصة بعدها موجودة والوقت الباقي تگدر تلحگ بي المنهج وتوصل للوزاري وانت مسيطر 🔥"
+)
+
+
+class AbwabTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.settings.sources = [
+            Source(key="@Mirmaz_Commercial"),
+            Source(key="@Abwaab_Iraq", label="أبواب"),
+        ]
+
+    def test_abwab_post_gets_block_and_is_marked(self):
+        msg = self.message(mid=51, chat_id=777, username="Abwaab_Iraq", text=ABWAB_TEXT)
+        self.assertTrue(self.push(msg, uid=51))
+        row = self.store.items()[0]
+        self.assertTrue(row["text_final"].startswith(ABWAB_TEXT))
+        self.assertIn("للحجز والاستفسار:", row["text_final"])
+        self.assertIn("@mlq_tb", row["text_final"])
+        self.assertEqual(int(row["composed"] or 0), 1)
+        self.assertTrue(self.items[-1]["composed"])
+
+    def test_abwab_with_block_off_leaves_text_alone(self):
+        self.settings.sources[1].append_block = False
+        msg = self.message(mid=52, chat_id=777, username="Abwaab_Iraq", text=ABWAB_TEXT)
+        self.push(msg, uid=52)
+        row = self.store.items()[0]
+        self.assertEqual(row["text_final"], ABWAB_TEXT)
+        self.assertEqual(int(row["composed"] or 0), 0)
+
+    def test_mirmaz_post_not_marked_composed(self):
+        self.push(self.message(mid=53), uid=53)
+        self.assertEqual(int(self.store.items()[0]["composed"] or 0), 0)
+
+
+class SeenChatsTest(Base):
+    """كل حساب يجي منّه منشور ينكتب، حتى لو مو مسجّل كمصدر (كشف أبواب)."""
+
+    def test_unknown_sender_recorded_and_signalled(self):
+        unknown = []
+        self.w.sig_unknown.connect(lambda d: unknown.append(d))
+        self.push(self.message(mid=61, chat_id=999, username="abwaab_sender",
+                               text=ABWAB_TEXT), uid=61)
+        self.assertEqual(self.store.items(), [])        # ما ينزل بالطابور
+        chats = self.store.seen_chats()
+        self.assertEqual(len(chats), 1)
+        self.assertEqual(chats[0]["username"], "abwaab_sender")
+        self.assertEqual(chats[0]["chat_id"], 999)
+        self.assertEqual(unknown[0]["username"], "abwaab_sender")
+        self.assertEqual(unknown[0]["chat_id"], 999)
+
+    def test_known_sender_recorded_with_count(self):
+        self.push(self.message(mid=62), uid=62)
+        self.push(self.message(mid=63), uid=63)
+        chats = self.store.seen_chats()
+        self.assertEqual(chats[0]["username"], "Mirmaz_Commercial")
+        self.assertEqual(int(chats[0]["msg_count"]), 2)
+
+
 class EditDeleteTest(Base):
     def test_source_edit_updates_queued_text(self):
         self.push(self.message(mid=31), uid=31)

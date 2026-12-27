@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PySide6.QtCore import QThread, Signal
 
 from .bot_api import (ALLOWED_UPDATES, BotAPI, BotAPIError, NetworkError, ar_error)
-from .caption import build_caption, rebase_entities
+from .caption import compose_ex, rebase_entities
 from .config import Settings, Source
 from .paths import app_data_dir
 from .store import FAILED, HELD, IGNORED, SENT, Store
@@ -54,6 +54,7 @@ class BotWorker(QThread):
     sig_post = Signal(dict)           # نتيجة محاولة نشر
     sig_check = Signal(dict)          # نتيجة الفحص
     sig_source = Signal(str)          # اسم المصدر
+    sig_unknown = Signal(dict)        # منشور من حساب مو مسجّل كمصدر
 
     def __init__(self, settings: Settings, store: Store):
         super().__init__()
@@ -232,8 +233,17 @@ class BotWorker(QThread):
 
     def _on_message(self, msg: Dict[str, Any], uid: int, catchup: bool) -> bool:
         chat = msg.get("chat") or {}
+        chat_id0 = int(chat.get("id") or 0)
+        username0 = str(chat.get("username") or "")
+        name0 = (" ".join(x for x in [chat.get("first_name"), chat.get("last_name")] if x)
+                 or chat.get("title") or "")
+        # كل محادثة نشوفها منها منشور تنكتب، حتى المصادر اللي ما مسجّلة بعد
+        self.store.remember_chat(chat_id0, username0, name0, _when(msg.get("date")))
         src = self._is_source(chat)
         if src is None:
+            log.info("منشور من حساب مو مسجّل كمصدر: id=%s @%s %s", chat_id0, username0, name0)
+            self.sig_unknown.emit({"chat_id": chat_id0, "username": username0,
+                                   "name": name0, "when": _when(msg.get("date"))})
             return False
         text = (msg.get("caption") or msg.get("text") or "").strip()
         photo_id = _best_photo(msg)
@@ -246,7 +256,7 @@ class BotWorker(QThread):
             log.info("تكرار متجاهَل %s", key)
             return False
         handle, phone = self.settings.contact_for(src)
-        final = build_caption(text, handle, phone)
+        final, how, block_used = compose_ex(text, handle, phone, src.block, src.append_block)
         ents = msg.get("caption_entities") or msg.get("entities") or []
         auto = (not catchup) and bool(self.settings.auto_publish) and bool(photo_id)
         added = self.store.add(
@@ -256,6 +266,8 @@ class BotWorker(QThread):
             arrived_at=_when(msg.get("date")),
             update_id=uid, file_id=photo_id,
             entities=json.dumps(ents, ensure_ascii=False) if ents else "",
+            composed=(how == "append"),
+            block_used=block_used,
         )
         if not added:
             return False
@@ -273,6 +285,8 @@ class BotWorker(QThread):
             "media_path": (self.store.get(key) or {}).get("media_path") or "",
             "date": _when(msg.get("date")),
             "catchup": bool(catchup),
+            "composed": how == "append",
+            "how": how,
         }
         log.info("وصل منشور %s (جلب=%s تلقائي=%s)", key, catchup, auto)
         self.sig_item.emit(data)
@@ -295,7 +309,9 @@ class BotWorker(QThread):
             return
         src = self._is_source(chat)
         handle, phone = self.settings.contact_for(src)
-        self.store.replace_from_source(key, text, build_caption(text, handle, phone))
+        final, how, block_used = compose_ex(text, handle, phone, src.block, src.append_block)
+        self.store.replace_from_source(key, text, final, block_used)
+        self.store.set_composed(key, how == "append")
         self.sig_item.emit({"key": key, "edited_source": True})
 
     def _on_deleted(self, payload: Dict[str, Any]) -> None:
@@ -396,7 +412,8 @@ class BotWorker(QThread):
                     raw_ents = json.loads(row["entities"])
                 except Exception:
                     raw_ents = []
-            ents = rebase_entities(raw_ents, row.get("text_original") or "", text, handle, phone)
+            ents = rebase_entities(raw_ents, row.get("text_original") or "", text, handle,
+                                   phone, row.get("block_used") or "")
             photo = self._photo_bytes(row)
             if photo and len(text) <= CAPTION_LIMIT:
                 res = api.send_photo(chat_id, photo, text, ents)

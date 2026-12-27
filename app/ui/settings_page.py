@@ -3,20 +3,69 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
+from ..caption import DEFAULT_BLOCK
 from ..config import DEFAULT_HANDLE, DEFAULT_SOURCE, DEFAULT_WHATSAPP, Settings, Source
 from ..paths import APP_TITLE, APP_VERSION
 from .theme import C
 from .widgets import Separator, ToggleSwitch, button, card, h1, h2, muted
 
 
+class BlockDialog(QDialog):
+    """محرر بلوك التعريف لمصدر معيّن."""
+
+    def __init__(self, src: Source, parent=None):
+        super().__init__(parent)
+        self.src = src
+        self.setWindowTitle("بلوك التعريف — @" + src.key.lstrip("@"))
+        self.setMinimumSize(520, 520)
+        self.setLayoutDirection(Qt.RightToLeft)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(h2("شنو ينضاف إذا المنشور ما بيه فراغات؟"))
+        lay.addWidget(muted(
+            "منشورات مرمزان بيها سطور «معرّف تليكرام المكتبة» و«رقم واتساب المكتبة» — "
+            "هذيك تنعبّى لحالها وما ينلمس نصهم. "
+            "أما منشورات أبواب ما بيها فراغات، فهذا البلوك ينضاف بنهاية المنشور مثل ما هو مكتوب هنا."
+        ))
+        self.in_block = QPlainTextEdit()
+        self.in_block.setLayoutDirection(Qt.RightToLeft)
+        self.in_block.setPlainText(src.block or DEFAULT_BLOCK)
+        self.in_block.setMinimumHeight(190)
+        lay.addWidget(self.in_block)
+        lay.addWidget(muted("استعمل {handle} مكان معرّف تليكرام، و{phone} مكان رقم الواتساب."))
+        self.chk = QCheckBox("أضف البلوك إذا المنشور ما بيه فراغات")
+        self.chk.setChecked(bool(src.append_block))
+        lay.addWidget(self.chk)
+        foot = QHBoxLayout()
+        reset = button("رجّع الافتراضي", "ghost")
+        reset.clicked.connect(lambda: self.in_block.setPlainText(DEFAULT_BLOCK))
+        foot.addWidget(reset)
+        foot.addStretch(1)
+        cancel = button("إلغاء", "ghost")
+        cancel.clicked.connect(self.reject)
+        ok = button("حفظ", "primary")
+        ok.clicked.connect(self.accept)
+        foot.addWidget(cancel)
+        foot.addWidget(ok)
+        lay.addLayout(foot)
+
+    def apply(self) -> None:
+        text = self.in_block.toPlainText().strip("\n")
+        self.src.block = "" if text.strip() == DEFAULT_BLOCK.strip() else text
+        self.src.append_block = self.chk.isChecked()
+
+
 class SettingsPage(QWidget):
-    def __init__(self, settings: Settings, worker, on_saved, on_check, parent=None):
+    def __init__(self, settings: Settings, worker, on_saved, on_check, store=None,
+                 parent=None):
         super().__init__(parent)
         self.settings = settings
         self.worker = worker
+        self.store = store
         self.on_saved = on_saved
         self.on_check = on_check
         self.setLayoutDirection(Qt.RightToLeft)
@@ -120,6 +169,27 @@ class SettingsPage(QWidget):
         self._rebuild_sources()
         root.addWidget(c4)
 
+        # -- محادثات شافها البوت
+        c6 = card(shadow=False)
+        v6 = QVBoxLayout(c6)
+        v6.setContentsMargins(16, 14, 16, 14)
+        v6.setSpacing(8)
+        head6 = QHBoxLayout()
+        head6.addWidget(h2("محادثات شافها البوت"))
+        head6.addStretch(1)
+        b_ref = button("تحديث", "ghost")
+        b_ref.clicked.connect(self._rebuild_seen)
+        head6.addWidget(b_ref)
+        v6.addLayout(head6)
+        v6.addWidget(muted(
+            "كل حساب يجي منّه منشور ينكتب هنا. إذا شفت حساب مو مسجّل كمصدر، اضغط «أضف» حتى "
+            "ينحسب منشوراته — منشورات أبواب مثلاً."
+        ))
+        self.seen_lay = QVBoxLayout()
+        self.seen_lay.setSpacing(6)
+        v6.addLayout(self.seen_lay)
+        root.addWidget(c6)
+
         # -- خيارات
         c5 = card(shadow=False)
         v5 = QVBoxLayout(c5)
@@ -151,6 +221,7 @@ class SettingsPage(QWidget):
         foot.addWidget(self.btn_save)
         root.addLayout(foot)
         root.addStretch(1)
+        self._rebuild_seen()
 
     # ------------------------------------------------------------------
     def _rebuild_sources(self) -> None:
@@ -174,6 +245,11 @@ class SettingsPage(QWidget):
             sw = ToggleSwitch(src.enabled)
             sw.toggled.connect(lambda v, s=src: setattr(s, "enabled", v))
             rl.addWidget(sw, 0)
+            blk = button("البلوك", "ghost")
+            blk.setFixedWidth(70)
+            blk.setToolTip("نص التعريف اللي ينضاف بنهاية منشورات هذا المصدر")
+            blk.clicked.connect(lambda _=0, s=src: self._edit_block(s))
+            rl.addWidget(blk, 0)
             rm = button("حذف", "ghost")
             rm.setFixedWidth(62)
             rm.clicked.connect(lambda _=0, s=src: self._remove_source(s))
@@ -207,6 +283,63 @@ class SettingsPage(QWidget):
         self.settings.sources.append(Source(key=key))
         self.in_new_source.clear()
         self._rebuild_sources()
+
+    # -- المحادثات اللي شافها البوت --------------------------------------
+    def _rebuild_seen(self) -> None:
+        while self.seen_lay.count():
+            item = self.seen_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        rows = self.store.seen_chats() if self.store is not None else []
+        if not rows:
+            self.seen_lay.addWidget(muted("بعد شي — أول ما يجي منشور راح يظهر الحساب هنا."))
+            return
+        known = {s.key.strip().lstrip("@").lower() for s in self.settings.sources}
+        for row in rows:
+            w = QWidget()
+            w.setProperty("role", "row")
+            w.setStyleSheet("background: transparent;")
+            rl = QHBoxLayout(w)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(8)
+            user = (row.get("username") or "").strip()
+            title = row.get("name") or user or str(row.get("chat_id"))
+            lbl = QLabel("%s%s" % (title, ("  ·  @" + user) if user else ""))
+            lbl.setStyleSheet("font-weight:bold; background: transparent;")
+            lbl.setAlignment(Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter)
+            rl.addWidget(lbl, 1)
+            cnt = muted("%d منشور · %s" % (int(row.get("msg_count") or 0),
+                                          (row.get("last_seen") or "")[:16]))
+            rl.addWidget(cnt, 0)
+            key = user or str(row.get("chat_id"))
+            if key.lower() in known or str(row.get("chat_id")) in known:
+                ok = muted("مسجّل ✓")
+                ok.setStyleSheet("color:%s;" % C["ok"])
+                rl.addWidget(ok, 0)
+            else:
+                add = button("أضف كمصدر", "primary")
+                add.setFixedWidth(110)
+                add.clicked.connect(lambda _=0, k=key, n=title: self._add_seen(k, n))
+                rl.addWidget(add, 0)
+            self.seen_lay.addWidget(w)
+
+    def _add_seen(self, key: str, name: str) -> None:
+        if not key:
+            return
+        k = key if (key.startswith("@") or key.lstrip("-").isdigit()) else "@" + key
+        if not any(s.key.lower() == k.lower() for s in self.settings.sources):
+            self.settings.sources.append(Source(key=k, label=name))
+            self.settings.save()
+        self._rebuild_sources()
+        self._rebuild_seen()
+        self.on_saved()
+
+    def _edit_block(self, src: Source) -> None:
+        dlg = BlockDialog(src, self)
+        if dlg.exec():
+            dlg.apply()
 
     def _remove_source(self, src: Source) -> None:
         if len(self.settings.sources) <= 1:
