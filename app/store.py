@@ -61,6 +61,7 @@ _NEW_COLUMNS = (
     ("composed", "INTEGER DEFAULT 0"),
     ("block_used", "TEXT"),
     ("needs_review", "INTEGER DEFAULT 0"),
+    ("due_at", "INTEGER"),
 )
 
 
@@ -238,6 +239,23 @@ class Store:
 
     def set_needs_review(self, key: str, value: bool) -> None:
         self._exec("UPDATE items SET needs_review = ? WHERE key = ?", (int(bool(value)), key))
+
+    def set_due(self, key: str, due_at: int) -> None:
+        """وقت النشر المؤجّل (epoch ثواني)."""
+        self._exec("UPDATE items SET due_at = ? WHERE key = ?", (int(due_at), key))
+
+    def clear_due(self, key: str) -> None:
+        self._exec("UPDATE items SET due_at = NULL WHERE key = ?", (key,))
+
+    def due(self, now_ts: int) -> List[Dict]:
+        """المنشورات اللي خلص وقت تأخيرها وبعدها بالانتظار."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM items WHERE status = ? AND due_at IS NOT NULL"
+                " AND due_at <= ? AND needs_review = 0 ORDER BY due_at, rowid",
+                (HELD, int(now_ts)),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def set_composed(self, key: str, value: bool) -> None:
         self._exec("UPDATE items SET composed = ? WHERE key = ?", (int(bool(value)), key))

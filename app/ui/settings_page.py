@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea,
-                               QVBoxLayout, QWidget)
+                               QSpinBox, QVBoxLayout, QWidget)
 
 from ..caption import DEFAULT_BLOCK
 from ..config import DEFAULT_HANDLE, DEFAULT_SOURCE, DEFAULT_WHATSAPP, Settings, Source
@@ -259,6 +259,21 @@ class SettingsPage(QWidget):
         self.sw_auto = ToggleSwitch(self.settings.auto_publish)
         r1.addWidget(self.sw_auto, 0, Qt.AlignTop)
         v5.addLayout(r1)
+        r3 = QHBoxLayout()
+        t3 = muted("تأخير النشر (دقايق) — فرصة تراجع المنشور أو تلغيه قبل ما ينشر")
+        t3.setWordWrap(True)
+        r3.addWidget(t3, 1)
+        self.spin_delay = QSpinBox()
+        self.spin_delay.setRange(0, 1440)
+        self.spin_delay.setValue(int(self.settings.delay_minutes()))
+        self.spin_delay.setAlignment(Qt.AlignCenter)
+        self.spin_delay.setFixedWidth(130)
+        r3.addWidget(self.spin_delay, 0, Qt.AlignTop)
+        v5.addLayout(r3)
+        v5.addWidget(muted(
+            "٠ = ينشر فوراً (نفس قبل). خليها ١٠ مثلاً حتى تلحق تشوف المنشور، تعدّله أو تلغيه، "
+            "وبعدها ينشر لحاله. التأخير يشتغل بس والنشر التلقائي مفعّل."
+        ))
         r2 = QHBoxLayout()
         t2 = muted("تشغيل التطبيق مع الويندوز")
         t2.setWordWrap(True)
@@ -459,6 +474,7 @@ class SettingsPage(QWidget):
         s.proxy_user = self.in_proxy_user.text().strip()
         s.proxy_pass = self.in_proxy_pass.text()
         s.auto_publish = self.sw_auto.isChecked()
+        s.publish_delay = int(self.spin_delay.value())
         s.autostart = self.sw_start.isChecked()
         if not s.sources:
             s.sources = [Source(key=DEFAULT_SOURCE)]

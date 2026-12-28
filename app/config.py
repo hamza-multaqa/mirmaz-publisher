@@ -74,6 +74,7 @@ class Settings:
     proxy_pass: str = ""
 
     auto_publish: bool = False
+    publish_delay: int = 0          # دقايق الانتظار قبل النشر التلقائي (0 = فوراً)
     autostart: bool = False
 
     setup_done: bool = False
@@ -127,6 +128,14 @@ class Settings:
             os.replace(tmp, p)
 
     # -- مساعدات ----------------------------------------------------------
+    def delay_minutes(self) -> int:
+        """تأخير النشر بالدقايق (0 = فوراً). محصور بين 0 و1440."""
+        try:
+            v = int(self.publish_delay or 0)
+        except Exception:
+            v = 0
+        return max(0, min(v, 1440))
+
     def has_bot(self) -> bool:
         return bool(self.bot_token.strip())
 

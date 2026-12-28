@@ -2,9 +2,10 @@
 """النافذة الرئيسية: شريط جانبي + لوحة تحكم + المنشورات الواردة + السجل."""
 from __future__ import annotations
 
+import time
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea,
@@ -18,6 +19,37 @@ from .settings_page import SettingsPage
 from .theme import C
 from .widgets import (Chip, StatusDot, brand, button, card, h1, h2, muted, nav_button,
                       stat_card, sub)
+
+def _due_text(due_at) -> str:
+    """نص العدّاد التنازلي للمنشور المؤجّل."""
+    if not due_at:
+        return ""
+    try:
+        left = int(due_at) - int(time.time())
+    except Exception:
+        return ""
+    if left <= 0:
+        return "وقت التأخير خلص — راح ينشر هلّق."
+    m, sec = divmod(left, 60)
+    if m >= 60:
+        h, m = divmod(m, 60)
+        return "ينشر بعد %d ساعة و%d دقيقة" % (h, m)
+    if m and not sec:
+        return "ينشر بعد " + _mins(m)
+    if m:
+        return "ينشر بعد %s و%d ثانية" % (_mins(m), sec)
+    return "ينشر بعد %d ثانية" % sec
+
+
+def _mins(m: int) -> str:
+    if m == 1:
+        return "دقيقة"
+    if m == 2:
+        return "دقيقتين"
+    if m <= 10:
+        return "%d دقايق" % m
+    return "%d دقيقة" % m
+
 
 STATUS_AR = {
     HELD: ("بالانتظار", "warn"),
@@ -106,6 +138,10 @@ class MainWindow(QWidget):
         self._build()
         self._wire()
         self.refresh()
+        self._tick_timer = QTimer(self)
+        self._tick_timer.setInterval(1000)
+        self._tick_timer.timeout.connect(self._tick)
+        self._tick_timer.start()
 
     # ------------------------------------------------------------------
     # البناء
@@ -330,6 +366,11 @@ class MainWindow(QWidget):
 
         self.lbl_orig = muted("")
         cl.addWidget(self.lbl_orig)
+        self.lbl_due = QLabel("")
+        self.lbl_due.setWordWrap(True)
+        self.lbl_due.setStyleSheet("color:%s; font-weight:bold; font-size:13px;" % C["warn"])
+        self.lbl_due.hide()
+        cl.addWidget(self.lbl_due)
         self.btn_orig = button("شوف النص الأصلي", "ghost")
         acts = QHBoxLayout()
         self.btn_send = button("أرسل المنشور", "primary")
@@ -476,6 +517,7 @@ class MainWindow(QWidget):
         self.btn_send.setEnabled(True)
         self.btn_send.setText("أرسل المنشور")
         self.refresh()
+        self._update_due()
 
     def _on_check(self, result: dict) -> None:
         self.settings_page.set_check(result)
@@ -554,7 +596,22 @@ class MainWindow(QWidget):
             self.lbl_orig.setText("ملاحظة: " + row["error"])
         else:
             self.lbl_orig.setText("")
+        self._update_due()
         self.btn_send.setEnabled(row.get("status") != SENT)
+
+    def _update_due(self) -> None:
+        row = self._current_row() or {}
+        text = _due_text(row.get("due_at"))
+        if text:
+            self.lbl_due.setText(text)
+            self.lbl_due.show()
+        else:
+            self.lbl_due.hide()
+
+    def _tick(self) -> None:
+        """كل ثانية: احفظ أي تعديل بالسطر، وحدّث عدّاد التأخير."""
+        self._save_pending_edit()
+        self._update_due()
 
     def _save_pending_edit(self) -> None:
         """إذا عدّل النص وانتقل لمنشور ثاني، التعديل ما يضيع."""

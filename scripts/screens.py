@@ -125,6 +125,8 @@ def main() -> None:
     settings.target_channel = "@m_almultaqa"
     settings.target_title = "مكتبة الملتقى / الموصل"
     settings.setup_done = True
+    settings.auto_publish = True
+    settings.publish_delay = 10
     settings.sources = [
         Source(key="@Mirmaz_Commercial", label="مرمزان التجاري"),
         Source(key="@Abwaab_Iraq", label="أبواب"),
@@ -185,6 +187,9 @@ def main() -> None:
     store.finish("9001:399", "failed", error="البوت ما عنده صلاحية ينشر بالقناة. خليه أدمن بيها.")
     store.add("9001:390", 9001, 390, "x", old, status="ignored", source_label="مرمزان التجاري",
               arrived_at="2026-12-25 09:10:00", update_id=390)
+
+    import time as _t
+    store.set_due("777:88", int(_t.time()) + 7 * 60)
 
     store.remember_chat(555, "Mirmaz_Commercial", "مرمزان التجاري", "2026-12-27 13:42:11")
     store.remember_chat(555, "Mirmaz_Commercial", "مرمزان التجاري", "2026-12-27 11:20:02")

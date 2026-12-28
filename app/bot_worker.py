@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import traceback
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -89,6 +90,7 @@ class BotWorker(QThread):
                             self.msleep(5000)
                             continue
                     self._poll_once()
+                    self._publish_due()
                 except NetworkError as exc:
                     self.sig_state.emit("offline", self._net_message(exc))
                     self.msleep(6000)
@@ -151,6 +153,7 @@ class BotWorker(QThread):
         self._ready = True
         self.sig_state.emit("online", "متصل — ناطر منشورات مرمزان.")
         self._catch_up()
+        self._publish_due()
         return True
 
     def _catch_up(self) -> None:
@@ -284,6 +287,10 @@ class BotWorker(QThread):
             log.warning("منشور ما انعرف نصه (%s) — ناطي تدقيق", key)
         auto = ((not catchup) and bool(self.settings.auto_publish) and bool(photo_id)
                 and not needs_review)
+        delay = self.settings.delay_minutes() if auto else 0
+        due_at = int(time.time()) + delay * 60 if delay else 0
+        if due_at:
+            auto = False        # ما ينشر هلّق — ينشر _publish_due لما يخلص الوقت
         added = self.store.add(
             key, chat_id, msg_id, text, final,
             status=HELD, auto=auto,
@@ -297,6 +304,9 @@ class BotWorker(QThread):
         )
         if not added:
             return False
+        if due_at:
+            self.store.set_due(key, due_at)
+            log.info("منشور مؤجّل %s — ينشر بعد %d دقيقة", key, delay)
         if photo_id:
             self._fetch_photo(key, photo_id)
         data = {
@@ -314,6 +324,7 @@ class BotWorker(QThread):
             "composed": how == "append",
             "how": how,
             "needs_review": needs_review,
+            "due_at": due_at,
         }
         log.info("وصل منشور %s (جلب=%s تلقائي=%s)", key, catchup, auto)
         self.sig_item.emit(data)
@@ -395,6 +406,24 @@ class BotWorker(QThread):
                 except Exception:
                     return None
         return None
+
+    # ------------------------------------------------------------------
+    # النشر المؤجّل
+    # ------------------------------------------------------------------
+    def _publish_due(self) -> None:
+        """ينشر أي منشور خلص وقت تأخيره (ويحترم الإلغاء والتعديل)."""
+        if not self.settings.auto_publish:
+            return
+        try:
+            rows = self.store.due(int(time.time()))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("فحص المؤجّلة: %s", exc)
+            return
+        for row in rows:
+            key = row["key"]
+            self.store.clear_due(key)
+            log.info("وقت التأخير خلص — نشر %s", key)
+            self._publish(key, manual=False)
 
     # ------------------------------------------------------------------
     # النشر
