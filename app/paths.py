@@ -10,7 +10,7 @@ from pathlib import Path
 
 APP_DIR_NAME = "MultaqaPublisher"
 APP_TITLE = "ناشر الملتقى"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 
 
 def app_data_dir() -> Path:

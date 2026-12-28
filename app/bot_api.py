@@ -16,7 +16,16 @@ from urllib.request import Request, urlopen
 from . import proxy as proxymod
 
 API_BASE = "https://api.telegram.org"
-FILE_BASE = "https://api.telegram.org/file"
+
+
+def clean_base(value: str) -> str:
+    """عنوان API: https فقط، وبلا / بالنهاية. الفاضي = تليكرام الرسمي."""
+    v = (value or "").strip().rstrip("/")
+    if not v:
+        return API_BASE
+    if not v.lower().startswith("https://"):
+        return API_BASE
+    return v
 
 ALLOWED_UPDATES = [
     "business_connection",
@@ -108,10 +117,13 @@ class BotAPI:
     """نداءات Bot API. التوكن يبقى داخل هذا الكائن."""
 
     def __init__(self, token: str, timeout: int = 35,
-                 proxy: Optional["proxymod.ProxyConfig"] = None):
+                 proxy: Optional["proxymod.ProxyConfig"] = None,
+                 api_base: str = ""):
         self.token = (token or "").strip()
         self.timeout = timeout
         self.proxy = proxy or proxymod.ProxyConfig()
+        self.base = clean_base(api_base)
+        self.file_base = self.base + "/file"
         self._opener = proxymod.opener(self.proxy)
 
     def via(self) -> str:
@@ -125,7 +137,7 @@ class BotAPI:
         return t
 
     def _url(self, method: str) -> str:
-        return "%s/bot%s/%s" % (API_BASE, self.token, method)
+        return "%s/bot%s/%s" % (self.base, self.token, method)
 
     def _parse(self, raw: bytes) -> Any:
         try:
@@ -232,10 +244,13 @@ class BotAPI:
         res = self.call("getFile", {"file_id": file_id}, timeout=25) or {}
         return res.get("file_path") or ""
 
+    def _file_url(self, file_path: str) -> str:
+        return "%s/bot%s/%s" % (self.file_base, self.token, file_path)
+
     def download(self, file_path: str, max_bytes: int = 20 * 1024 * 1024) -> bytes:
         if not file_path:
             raise BotAPIError(0, "ماكو ملف بهذي الرسالة.")
-        url = "%s/bot%s/%s" % (FILE_BASE, self.token, file_path)
+        url = self._file_url(file_path)
         try:
             with self._opener.open(Request(url), timeout=90) as resp:
                 data = resp.read(max_bytes + 1)

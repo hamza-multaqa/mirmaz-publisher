@@ -108,11 +108,14 @@ class BotWorker(QThread):
         if not token:
             return None
         cfg = self.settings.proxy_config()
-        key = (token, cfg.url, cfg.username, cfg.password)
+        base = self.settings.api_base_clean()
+        key = (token, cfg.url, cfg.username, cfg.password, base)
         if (self._api is not None and self._api.token == token
-                and getattr(self._api, "proxy", None) == cfg and self._api_key in (None, key)):
+                and getattr(self._api, "proxy", None) == cfg
+                and getattr(self._api, "base", base) == base
+                and self._api_key in (None, key)):
             return self._api
-        self._api = BotAPI(token, proxy=cfg)
+        self._api = BotAPI(token, proxy=cfg, api_base=base)
         self._api_key = key
         self._ready = False
         return self._api
@@ -120,7 +123,7 @@ class BotWorker(QThread):
     def _net_message(self, exc: Exception) -> str:
         """رسالة عطل الشبكة مع تشخيص (هل النت شغّال؟ تليكرام يوصل؟) + تسجيل السبب."""
         try:
-            diag = probe()
+            diag = probe(base=self.settings.api_base_clean())
         except Exception:  # noqa: BLE001
             diag = {}
         via = self._api.via() if self._api is not None else ""
@@ -475,8 +478,9 @@ class BotWorker(QThread):
         cands = proxymod.candidates(s.proxy_mode, manual)
         pac = proxymod.pac_url()
         rows = []
+        base = s.api_base_clean()
         for cfg in cands:
-            ok, kind, detail = proxymod.probe(cfg)
+            ok, kind, detail = proxymod.probe(cfg, url=base)
             if ok:
                 text = "نجح ✓"
             else:
@@ -486,6 +490,7 @@ class BotWorker(QThread):
         best = next((r for r in rows if r["ok"]), None)
         out = {
             "rows": rows,
+            "base": base,
             "ok": bool(best),
             "best": best["label"] if best else "",
             "pac": pac,

@@ -60,6 +60,9 @@ class Settings:
     handle: str = DEFAULT_HANDLE
     whatsapp: str = DEFAULT_WHATSAPP
 
+    # عنوان API (فاضي = تليكرام الرسمي). يحتاجها بس اللي يمرّ من سيرفر وسيط.
+    api_base: str = ""
+
     # الشبكة: auto = بروكسي ويندوز، direct = بلا بروكسي، manual = اللي مكتوب تحت
     proxy_mode: str = "auto"
     proxy_url: str = ""
@@ -149,6 +152,15 @@ class Settings:
 
     def source_keys(self) -> List[str]:
         return [s.key.strip().lstrip("@").lower() for s in self.enabled_sources()]
+
+    def api_base_clean(self) -> str:
+        from .bot_api import API_BASE, clean_base
+
+        raw = (self.api_base or "").strip()
+        fixed = clean_base(raw)
+        if raw and fixed == API_BASE and not raw.rstrip("/").lower().startswith("https://"):
+            return API_BASE
+        return fixed
 
     def proxy_config(self):
         """إعداد البروكسي الفعلي حسب الوضع المختار."""

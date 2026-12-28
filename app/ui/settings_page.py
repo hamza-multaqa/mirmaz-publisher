@@ -186,6 +186,17 @@ class SettingsPage(QWidget):
             "إذا النت على جهازك يمرّ من بروكسي، البرنامج لازم يعرف. «تلقائي» ياخذ إعدادات ويندوز، "
             "و«يدوي» تكتب العنوان بنفسك (مثل 192.168.1.10:8080)."
         ))
+        f8 = QFormLayout()
+        f8.setSpacing(8)
+        self.in_api_base = QLineEdit(self.settings.api_base)
+        self.in_api_base.setPlaceholderText("https://api.telegram.org")
+        self.in_api_base.setLayoutDirection(Qt.LeftToRight)
+        f8.addRow(muted("عنوان API"), self.in_api_base)
+        v7.addLayout(f8)
+        v7.addWidget(muted(
+            "خليها فاضية إلا إذا كنت تمرّ من سيرفر وسيط (Cloudflare Worker) يوصلك بتليكرام — "
+            "بعدها اكتب عنوانه، ولازم يبدأ بـhttps://"
+        ))
         rowm = QHBoxLayout()
         self.cmb_mode = QComboBox()
         for label, value in (("تلقائي من ويندوز", "auto"), ("بلا بروكسي (مباشر)", "direct"),
@@ -350,6 +361,8 @@ class SettingsPage(QWidget):
         if result.get("pac"):
             lines.append("ملاحظة: ويندوز يستعمل سكربت بروكسي (PAC): %s — اكتب عنوان البروكسي يدوياً."
                          % result["pac"])
+        if result.get("base") and result.get("base") != "https://api.telegram.org":
+            lines.append("العنوان المستعمل: %s" % result["base"])
         if result.get("ok"):
             head = "أفضل مسار: %s ✓" % result.get("best")
         else:
@@ -436,6 +449,11 @@ class SettingsPage(QWidget):
         s.target_channel = self.in_channel.text().strip()
         s.handle = self.in_handle.text().strip() or DEFAULT_HANDLE
         s.whatsapp = self.in_wa.text().strip() or DEFAULT_WHATSAPP
+        base = self.in_api_base.text().strip().rstrip("/")
+        if base and not base.lower().startswith("https://"):
+            self.lbl_net.setText("⚠ عنوان API لازم يبدأ بـ https:// — ما انحفظ شي.")
+            return
+        s.api_base = base
         s.proxy_mode = self.cmb_mode.currentData() or "auto"
         s.proxy_url = self.in_proxy.text().strip()
         s.proxy_user = self.in_proxy_user.text().strip()

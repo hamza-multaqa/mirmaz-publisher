@@ -115,12 +115,15 @@ def _probe_url(url: str, timeout: int) -> str:
         return classify(exc)
 
 
-def probe(timeout: int = 6, force: bool = False) -> Dict[str, str]:
-    """يفحص: تليكرام يوصل؟ والنت عموماً يوصل؟ (نتيجة محفوظة 30 ثانية)"""
+def probe(timeout: int = 6, force: bool = False, base: str = "") -> Dict[str, str]:
+    """يفحص: تليكرام (أو عنوان الـAPI) يوصل؟ والنت عموماً يوصل؟ (محفوظة 30 ثانية)"""
     now = time.time()
     if not force and _cache["data"] and now - _cache["at"] < 30:
         return _cache["data"]
-    data = {name: _probe_url(url, timeout) for name, url in PROBES}
+    probes = list(PROBES)
+    if base:
+        probes[0] = ("telegram", base)
+    data = {name: _probe_url(url, timeout) for name, url in probes}
     _cache.update(at=now, data=data)
     log.info("فحص الشبكة: %s", data)
     return data

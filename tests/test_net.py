@@ -231,5 +231,91 @@ class ViaMessageTest(unittest.TestCase):
         self.assertTrue(ok, kind)
 
 
+
+class _FakeResp:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def read(self, *_a):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+
+class _RecordingOpener:
+    def __init__(self, payload=b'{"ok":true,"result":{"id":1,"username":"b"}}'):
+        self.urls = []
+        self._payload = payload
+
+    def open(self, req, timeout=None):
+        self.urls.append(getattr(req, "full_url", str(req)))
+        return _FakeResp(self._payload)
+
+
+class ApiBaseTest(unittest.TestCase):
+    def test_clean_base(self):
+        from app.bot_api import API_BASE, clean_base
+
+        self.assertEqual(clean_base(""), API_BASE)
+        self.assertEqual(clean_base("https://worker.example.workers.dev/"),
+                         "https://worker.example.workers.dev")
+        self.assertEqual(clean_base("http://worker.example"), API_BASE)   # بلا تشفير = مرفوض
+        self.assertEqual(clean_base("  https://a.b/c  "), "https://a.b/c")
+
+    def test_default_urls_unchanged(self):
+        api = BotAPI("123:abc")
+        self.assertEqual(api._url("getMe"), "https://api.telegram.org/bot123:abc/getMe")
+        self.assertEqual(api._file_url("photos/a.jpg"),
+                         "https://api.telegram.org/file/bot123:abc/photos/a.jpg")
+
+    def test_custom_base_used_for_calls_and_files(self):
+        api = BotAPI("123:abc", api_base="https://w.example.dev/")
+        self.assertEqual(api._url("getUpdates"), "https://w.example.dev/bot123:abc/getUpdates")
+        self.assertEqual(api._file_url("photos/a.jpg"),
+                         "https://w.example.dev/file/bot123:abc/photos/a.jpg")
+
+    def test_calls_really_go_to_the_base(self):
+        api = BotAPI("123:abc", api_base="https://w.example.dev")
+        rec = _RecordingOpener()
+        api._opener = rec
+        api.get_me()
+        self.assertTrue(rec.urls[0].startswith("https://w.example.dev/bot123:abc/getMe"))
+
+    def test_download_really_goes_to_the_base(self):
+        api = BotAPI("123:abc", api_base="https://w.example.dev")
+        rec = _RecordingOpener(b"jpgdata")
+        api._opener = rec
+        self.assertEqual(api.download("photos/a.jpg"), b"jpgdata")
+        self.assertTrue(rec.urls[0].startswith("https://w.example.dev/file/bot123:abc/"))
+
+    def test_settings_clean(self):
+        s = Settings()
+        self.assertEqual(s.api_base_clean(), "https://api.telegram.org")
+        s.api_base = "https://w.example.dev/"
+        self.assertEqual(s.api_base_clean(), "https://w.example.dev")
+        s.api_base = "w.example.dev"
+        self.assertEqual(s.api_base_clean(), "https://api.telegram.org")
+
+    def test_worker_uses_base(self):
+        from app.bot_worker import BotWorker
+        from app.store import Store
+        import tempfile
+        from pathlib import Path
+
+        s = Settings()
+        s.bot_token = "123:abc"
+        s.api_base = "https://w.example.dev"
+        st = Store(Path(tempfile.mkdtemp()) / "h.db")
+        w = BotWorker(s, st)
+        self.assertEqual(w._client().base, "https://w.example.dev")
+        s.api_base = ""
+        self.assertEqual(w._client().base, "https://api.telegram.org")
+        st.close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
