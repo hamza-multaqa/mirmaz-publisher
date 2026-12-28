@@ -62,13 +62,15 @@ class BlockDialog(QDialog):
 
 class SettingsPage(QWidget):
     def __init__(self, settings: Settings, worker, on_saved, on_check, store=None,
-                 parent=None):
+                 on_update_check=None, on_update_restart=None, parent=None):
         super().__init__(parent)
         self.settings = settings
         self.worker = worker
         self.store = store
         self.on_saved = on_saved
         self.on_check = on_check
+        self.on_update_check = on_update_check
+        self.on_update_restart = on_update_restart
         self.setLayoutDirection(Qt.RightToLeft)
         self._build()
 
@@ -284,6 +286,20 @@ class SettingsPage(QWidget):
         root.addWidget(c5)
 
         root.addWidget(Separator())
+        up = QHBoxLayout()
+        self.lbl_update = muted("")
+        self.lbl_update.setWordWrap(True)
+        up.addWidget(self.lbl_update, 1)
+        self.btn_restart = button("أعد التشغيل للتحديث", "primary")
+        self.btn_restart.hide()
+        self.btn_restart.clicked.connect(
+            lambda: self.on_update_restart() if self.on_update_restart else None)
+        up.addWidget(self.btn_restart, 0)
+        self.btn_update = button("فحص التحديثات", "ghost")
+        self.btn_update.clicked.connect(
+            lambda: self.on_update_check() if self.on_update_check else None)
+        up.addWidget(self.btn_update, 0)
+        root.addLayout(up)
         foot = QHBoxLayout()
         ver = muted(APP_TITLE + " " + APP_VERSION)
         foot.addWidget(ver)
@@ -457,6 +473,14 @@ class SettingsPage(QWidget):
         for lbl, item in ((self.lbl_bot, token), (self.lbl_channel, chan)):
             ok = bool(item.get("ok"))
             lbl.setStyleSheet("color:%s;" % (C["ok"] if ok else C["warn"]))
+
+    def set_update(self, text: str, can_restart: bool = False) -> None:
+        """جملة حالة التحديث، وزر «أعد التشغيل» إذا صارت نسخة جاهزة."""
+        try:
+            self.lbl_update.setText(text or "")
+            self.btn_restart.setVisible(bool(can_restart))
+        except RuntimeError:
+            pass        # الصفحة انبنيت من جديد
 
     def _save(self) -> None:
         s = self.settings

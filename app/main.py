@@ -8,10 +8,10 @@ from PySide6.QtCore import QLockFile, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from app import autostart, tls
+from app import autostart, tls, update
 from app.bot_worker import BotWorker
 from app.config import Settings
-from app.paths import APP_TITLE, app_data_dir, assets_dir, setup_logging
+from app.paths import APP_TITLE, APP_VERSION, app_data_dir, assets_dir, setup_logging
 from app.store import Store
 from app.ui.checklist import ChecklistDialog
 from app.ui.main_window import MainWindow
@@ -19,6 +19,12 @@ from app.ui.theme import apply_theme
 
 
 def main() -> int:
+    # قبل أي شي: إذا أكو نسخة أحدث متحققة بالقرص، افتحها واخرج. البرنامج الشغّال ما
+    # يكتب على مجلده، فالتحديث ما ينحجب بقفل ملف ولا صلاحية ولا برنامج حماية.
+    if update.handoff_if_newer(APP_VERSION):
+        return 0
+    handoff_error = update.LAST_ERROR
+    update.clear_leftovers()
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
@@ -57,7 +63,7 @@ def main() -> int:
     worker = BotWorker(settings, store)
     worker.start()
 
-    win = MainWindow(settings, store, worker)
+    win = MainWindow(settings, store, worker, handoff_error=handoff_error)
     win.setWindowIcon(icon)
 
     tray = QSystemTrayIcon(icon, app)
@@ -77,6 +83,8 @@ def main() -> int:
         win.activateWindow()
 
     def quit_app() -> None:
+        if win.update_worker is not None:
+            win.update_worker.stop()
         worker.stop()
         worker.wait(8000)
         tray.hide()

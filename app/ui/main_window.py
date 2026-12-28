@@ -11,9 +11,11 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QListWidget
                                QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
+from .. import update
 from ..config import Settings
 from ..paths import APP_TITLE, APP_VERSION, assets_dir
 from ..store import FAILED, HELD, IGNORED, SENT, UNKNOWN, Store
+from ..update_thread import UpdateThread
 from .checklist import ChecklistDialog
 from .settings_page import SettingsPage
 from .theme import C
@@ -121,9 +123,13 @@ class ItemDialog(QDialog):
 
 
 class MainWindow(QWidget):
-    def __init__(self, settings: Settings, store: Store, worker):
+    def __init__(self, settings: Settings, store: Store, worker, handoff_error: str = ""):
         super().__init__()
         self.settings = settings
+        self.handoff_error = handoff_error
+        self.update_worker = None
+        self.update_ready = None
+        self.update_status = ""
         self.store = store
         self.worker = worker
         self._current_key = None
@@ -142,6 +148,10 @@ class MainWindow(QWidget):
         self._tick_timer.setInterval(1000)
         self._tick_timer.timeout.connect(self._tick)
         self._tick_timer.start()
+        # فحص التحديث بعد ما تطلع النافذة — ما يعطّل الفتح أبداً
+        QTimer.singleShot(4000, self.check_updates_quietly)
+        if self.handoff_error:
+            self._set_status("error", self.handoff_error)
 
     # ------------------------------------------------------------------
     # البناء
@@ -158,6 +168,8 @@ class MainWindow(QWidget):
         self.settings_page = SettingsPage(
             self.settings, self.worker, on_saved=self._on_settings_saved,
             on_check=self.open_checklist, store=self.store,
+            on_update_check=self.start_update_check,
+            on_update_restart=self.restart_for_update,
         )
         self.stack.addWidget(self.settings_page)
         root.addWidget(self.stack, 1)
@@ -782,6 +794,79 @@ class MainWindow(QWidget):
         dlg.exec()
         self.refresh()
         self.worker.refresh()
+
+    # ------------------------------------------------------------------
+    # التحديث
+    # ------------------------------------------------------------------
+    def check_updates_quietly(self) -> None:
+        """الفحص الصامت عند الفتح: بلا رسائل، وإذا ماكو نت ما يصير شي."""
+        self.start_update_check(speak=False)
+
+    def start_update_check(self, speak: bool = True) -> None:
+        """يسأل ملف التحديث بخيط منفصل — الزر يستدعيه بنفس الطريقة."""
+        if self.update_worker is not None and self.update_worker.isRunning():
+            if speak:
+                self._say_update("جاري التحقق…")
+            return
+        if self.update_ready:
+            if speak:
+                self._say_update("نسخة %s جاهزة — اضغط «أعد التشغيل للتحديث»."
+                                 % self.update_ready.get("version", ""))
+            return
+        if speak:
+            self._say_update("جاري التحقق من التحديثات…")
+        worker = UpdateThread(update.DEFAULT_MANIFEST_URL, APP_VERSION,
+                              self.settings.proxy_config(), self)
+        worker.state.connect(self._say_update)
+        worker.ready.connect(self._update_downloaded)
+        worker.failed.connect(self._update_failed)
+        worker.finished.connect(self._update_worker_done)
+        self.update_worker = worker
+        worker.start()
+
+    def _update_worker_done(self) -> None:
+        worker, self.update_worker = self.update_worker, None
+        if worker is not None:
+            worker.deleteLater()
+
+    def _say_update(self, text: str) -> None:
+        self.update_status = text or ""
+        try:
+            self.settings_page.set_update(self.update_status, bool(self.update_ready))
+        except RuntimeError:
+            pass
+
+    def _update_failed(self, message: str) -> None:
+        """فحص ما جاب نسخة جديدة: البرنامج يكمل شغله، وupdate.log يقول السبب."""
+        self._say_update(message)
+
+    def _update_downloaded(self, release: dict) -> None:
+        """نسخة متحققة على القرص. ما نبدّل شي هلّق: الفتحة الجاية تاخذها."""
+        self.update_ready = release
+        update.prune_versions(keep=2, running=update.running_exe())
+        self._say_update("نسخة %s نزلت — اضغط «أعد التشغيل للتحديث» وتشتغل النسخة "
+                         "الجديدة (إعداداتك ومنشوراتك تبقى مثل ما هي)."
+                         % release.get("version", ""))
+
+    def restart_for_update(self) -> None:
+        """يسكّر وي فتح النسخة الجديدة اللي نزلت."""
+        if not self.update_ready:
+            return
+        if update.running_exe() is None:
+            self._say_update("هذا تشغيل من الكود — التبديل يصير بس على نسخة الـEXE.")
+            return
+        if not update.handoff_if_newer(APP_VERSION):
+            self._say_update(update.LAST_ERROR or "ما قدرنا نفتح النسخة الجديدة.")
+            return
+        self._quit_for_update()
+
+    def _quit_for_update(self) -> None:
+        try:
+            self.worker.stop()
+        except Exception:
+            pass
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().quit()
 
     def closeEvent(self, ev) -> None:  # noqa: N802
         ev.ignore()

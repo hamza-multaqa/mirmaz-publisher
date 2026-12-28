@@ -23,14 +23,37 @@ jobs:
         run: python -m PyInstaller --noconfirm --clean mirmaz_publisher.spec
       - name: List dist
         run: dir dist
+
+      - name: Write update.json
+        shell: pwsh
+        run: |
+          $text = Get-Content -Raw -Encoding utf8 app/paths.py
+          $match = [regex]::Match($text, 'APP_VERSION\s*=\s*"([0-9.]+)"')
+          if (-not $match.Success) { throw 'APP_VERSION not found in app/paths.py' }
+          $version = $match.Groups[1].Value
+          $exe = 'dist/MultaqaPublisher.exe'
+          if (-not (Test-Path $exe)) { throw 'the build did not produce dist/MultaqaPublisher.exe' }
+          $sha = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLower()
+          $size = (Get-Item $exe).Length
+          $manifest = [ordered]@{
+            version = $version
+            url     = 'https://github.com/hamza-multaqa/mirmaz-publisher/releases/latest/download/MultaqaPublisher.exe'
+            sha256  = $sha
+            size    = $size
+            notes   = 'تأخير النشر: تكدر تحدد بالدقايق كم ينتظر المنشور قبل ما ينشر لحاله، وتعدّله أو تلغيه بنفس الفترة. والبرنامج صار يحدّث نفسه: يسأل GitHub عند الفتح، ينزّل النسخة الجديدة ويتحقق منها، وتشتغل من نفس الملف.'
+          }
+          $json = ($manifest | ConvertTo-Json) + "`n"
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'update.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content update.json
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.3.5
           name: ناشر الملتقى 1.3.5
-          body: "ناشر الملتقى 1.3.5 — إعداد «تأخير النشر» بالدقايق: المنشور ينزل بالانتظار مدة تحددها، وتكدر تعدّله أو تلغيه قبل ما ينشر، والعدّاد يكمّل حتى لو سكّرت البرنامج. (٠ = ينشر فوراً.)"
+          body: "ناشر الملتقى 1.3.5 — البرنامج صار يحدّث نفسه: يسأل GitHub عند الفتح، ينزّل النسخة الجديدة ويتحقق من بصمتها، وتشتغل من نفس الملف بلا ما تنزّل شي بيدك. وفوقها إعداد «تأخير النشر» بالدقايق: المنشور ينزل بالانتظار مدة تحددها، وتكدر تعدّله أو تلغيه قبل ما ينشر، والعدّاد يكمّل حتى لو سكّرت البرنامج. (٠ = ينشر فوراً.)"
           files: |
             dist/MultaqaPublisher.exe
+            update.json
             دليل-التشغيل.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
