@@ -2,6 +2,7 @@
 """إعدادات التطبيق (تُحفظ محلياً فقط)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import threading
@@ -36,6 +37,9 @@ class Source:
 
     def display(self) -> str:
         return self.label or self.key.lstrip("@")
+
+
+_SOURCE_FIELDS = {f.name for f in dataclasses.fields(Source)}
 
 
 @dataclass
@@ -97,7 +101,7 @@ class Settings:
         data.pop("api_hash", None)
         data.pop("phone", None)
         data.pop("target_id", None)
-        known = set(cls().dataclass_fields)  # type: ignore[attr-defined]
+        known = {f.name for f in dataclasses.fields(cls)}
         obj = cls(**{k: v for k, v in data.items() if k in known})
         if not obj.target_channel:
             # معرّف الحساب الشخصي (@mlq_tb) مو قناة — ما نستعمله كوجهة
@@ -107,7 +111,7 @@ class Settings:
                 else DEFAULT_CHANNEL
             )
         obj.sources = [
-            Source(**{k: v for k, v in s.items() if k in Source.dataclass_fields})
+            Source(**{k: v for k, v in s.items() if k in _SOURCE_FIELDS})
             for s in raw_sources
             if isinstance(s, dict) and s.get("key")
         ] or [Source(key=DEFAULT_SOURCE)]
