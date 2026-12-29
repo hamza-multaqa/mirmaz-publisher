@@ -19,7 +19,7 @@ from PySide6.QtCore import QThread, Signal
 from .bot_api import (ALLOWED_UPDATES, BotAPI, BotAPIError, NetworkError, ar_error)
 from . import proxy as proxymod
 from .netcheck import KIND_TEXT, explain, probe
-from .caption import compose_ex, rebase_entities
+from .caption import compose_ex, empty_template_lines, rebase_entities
 from .config import Settings, Source
 from .paths import app_data_dir
 from .store import FAILED, HELD, IGNORED, SENT, Store
@@ -285,6 +285,11 @@ class BotWorker(QThread):
         needs_review = how == "untouched"
         if needs_review:
             log.warning("منشور ما انعرف نصه (%s) — ناطي تدقيق", key)
+        # بلوك فاضي (سطر «تلگرام :» بلا معرّف): ما ينشر لحاله أبداً
+        blank = empty_template_lines(final)
+        if blank:
+            needs_review = True
+            log.warning("بلوك التعريف فاضي (%s): %s", key, " | ".join(blank))
         auto = ((not catchup) and bool(self.settings.auto_publish) and bool(photo_id)
                 and not needs_review)
         # التأخير = حد أدنى قبل النشر. الفاصل بين المنشورات وحد المصدر يتحدّدون
@@ -501,6 +506,47 @@ class BotWorker(QThread):
                 return      # فشل النشر: ما نكمل على اللي بعده
 
     # ------------------------------------------------------------------
+    # إعادة بناء بلوك التعريف للمنشورات المنتظرة
+    # ------------------------------------------------------------------
+    def rebuild_pending(self) -> int:
+        """يعيد بناء نص المنشورات اللي لسه بالانتظار بعد أي إصلاح بالتعبئة.
+
+        النص ينبنى وقت الوصول وينحفظ بالسجل، فالمنشورات القديمة تحمل نص النسخة
+        القديمة. هذي الدالة تعيد بناءها من النص الأصلي بنفس قواعد اليوم — بلا ما
+        تلمس منشور عدّله هو بيده.
+        """
+        fixed = 0
+        try:
+            rows = self.store.pending_for_rebuild()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("إعادة بناء المنتظرة: %s", exc)
+            return 0
+        for row in rows:
+            key = row.get("key") or ""
+            original = row.get("text_original") or ""
+            if not key or not original:
+                continue
+            src = self._source(row.get("source_key") or "")
+            handle, phone = self.settings.contact_for(src)
+            block = src.block if src is not None else ""
+            append_block = src.append_block if src is not None else True
+            final, how, block_used = compose_ex(original, handle, phone, block, append_block)
+            if final == row.get("text_final"):
+                continue
+            blank = empty_template_lines(final)
+            self.store.replace_from_source(
+                key, original, final, block_used,
+                needs_review=(how == "untouched") or bool(blank),
+            )
+            self.store.set_composed(key, how == "append")
+            self.store.set_status(key, HELD, error=None)
+            self.store.set_wait_reason(key, "")
+            fixed += 1
+        if fixed:
+            log.info("انعاد بناء بلوك التعريف لـ%d منشور منتظر", fixed)
+        return fixed
+
+    # ------------------------------------------------------------------
     # النشر
     # ------------------------------------------------------------------
     def publish(self, key: str, manual: bool = True) -> None:
@@ -529,6 +575,17 @@ class BotWorker(QThread):
         row = self.store.get(key)
         if not row:
             result["error"] = "المنشور مو موجود بالسجل."
+            self.sig_post.emit(result)
+            return
+        blank = empty_template_lines(row.get("text_final") or "")
+        if blank:
+            result["error"] = (
+                "ما اننشر: بلوك التعريف فاضي — «%s» بلا معرّف ولا رقم. "
+                "صحّح «بيانات المكتبة» بالإعدادات أو بلوك المصدر، وبعدين أرسله."
+                % blank[0]
+            )
+            self.store.set_status(key, HELD, error=result["error"])
+            self.store.set_wait_reason(key, "بلوك التعريف فاضي — يحتاج تصحيح")
             self.sig_post.emit(result)
             return
         self.store.mark_sending(key)

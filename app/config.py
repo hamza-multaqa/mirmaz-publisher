@@ -5,18 +5,25 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .paths import config_path
+from .paths import app_data_dir, config_path
 
 DEFAULT_SOURCE = "@Mirmaz_Commercial"
 DEFAULT_HANDLE = "@mlq_tb"
 DEFAULT_WHATSAPP = "07721355700"
 # قناة المكتبة العامة (مكتبة الملتقى / الموصل)
 DEFAULT_CHANNEL = "@m_almultaqa"
+
+# رقم صيغة ملف الإعدادات. أي تغيير بالحقول لازم يرفعه ويضيف ترحيل بـ_migrate،
+# حتى ملف قديم ينقرا ويتحدّث بدل ما ينرمى.
+SCHEMA_VERSION = 2
+# كم مصدر محذوف نخلّي محفوظ (عشان يرجع مثل ما كان إذا انضاف مرة ثانية)
+REMEMBER_LIMIT = 10
 
 _LOCK = threading.RLock()
 
@@ -98,31 +105,46 @@ class Settings:
     autostart: bool = False
 
     setup_done: bool = False
+    # صيغة الملف المحفوظ (تنكتب مع كل حفظ، وتُقرأ عند الفتح للترحيل)
+    schema_version: int = SCHEMA_VERSION
     extra: Dict[str, Any] = field(default_factory=dict)
 
     # -- قراءة/كتابة ------------------------------------------------------
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":
+        """يقرا الإعدادات. ما يرمي بيانات: إذا الملف خربان يرجع لنسخة .bak،
+        وأي حقل ما يعرفه ينحفظ بـextra ويرجع ينكتب مع الحفظ الجاي."""
         p = path or config_path()
-        if not p.exists():
+        bak = Path(str(p) + ".bak")
+        data = None
+        for candidate in (p, bak):
+            if not candidate.is_file():
+                continue
+            try:
+                raw = json.loads(candidate.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if isinstance(raw, dict):
+                data = raw
+                break
+        if data is None:
             return cls()
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            return cls()
-        if not isinstance(data, dict):
-            return cls()
+
         raw_sources = data.pop("sources", None)
         if raw_sources is None:
             old = data.pop("source", None)
             raw_sources = [{"key": old}] if old else []
+        if not isinstance(raw_sources, list):
+            raw_sources = []
         # ترحيل من نسخة Telethon القديمة (api_id/api_hash/phone انشالت)
         old_channel_user = str(data.pop("target_username", "") or "")
         data.pop("api_id", None)
         data.pop("api_hash", None)
         data.pop("phone", None)
         data.pop("target_id", None)
+
         known = {f.name for f in dataclasses.fields(cls)}
+        unknown = {k: v for k, v in data.items() if k not in known}
         obj = cls(**{k: v for k, v in data.items() if k in known})
         if not obj.target_channel:
             # معرّف الحساب الشخصي (@mlq_tb) مو قناة — ما نستعمله كوجهة
@@ -131,21 +153,116 @@ class Settings:
                 if old_channel_user and old_channel_user.lstrip("@").lower() != "mlq_tb"
                 else DEFAULT_CHANNEL
             )
-        obj.sources = [
-            Source(**{k: v for k, v in s.items() if k in _SOURCE_FIELDS})
-            for s in raw_sources
-            if isinstance(s, dict) and s.get("key")
-        ] or [Source(key=DEFAULT_SOURCE)]
+
+        good: List[Source] = []
+        orphans: List[Any] = []
+        for item in raw_sources:
+            if isinstance(item, dict) and str(item.get("key") or "").strip():
+                good.append(Source(**{k: v for k, v in item.items() if k in _SOURCE_FIELDS}))
+            else:
+                orphans.append(item)     # ما نرميه: نخزنه ونرجّعه بالحفظ
+        obj.sources = good or [Source(key=DEFAULT_SOURCE)]
+
+        extra = dict(obj.extra or {})
+        if unknown:
+            merged = dict(extra.get("_unknown") or {}) if isinstance(extra.get("_unknown"), dict) else {}
+            merged.update(unknown)
+            extra["_unknown"] = merged
+        if orphans:
+            kept = list(extra.get("_orphan_sources") or [])
+            kept.extend(orphans)
+            extra["_orphan_sources"] = kept[-REMEMBER_LIMIT:]
+        obj.extra = extra
+
+        try:
+            from_version = int(data.get("schema_version") or 1)
+        except (TypeError, ValueError):
+            from_version = 1
+        _migrate(obj, from_version)
+        obj.schema_version = SCHEMA_VERSION
         return obj
 
     def save(self, path: Path | None = None) -> None:
+        """يكتب الملف بأمان: نسخة احتياطية من القديم، بعدين يبدّله مرة وحدة."""
         p = path or config_path()
         with _LOCK:
+            payload = asdict(self)
+            extra = payload.get("extra")
+            if isinstance(extra, dict):
+                unknown = extra.get("_unknown")
+                if isinstance(unknown, dict):
+                    for key, value in unknown.items():
+                        payload.setdefault(key, value)
             tmp = p.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            text = json.dumps(payload, ensure_ascii=False, indent=2)
+            with tmp.open("w", encoding="utf-8") as fh:
+                fh.write(text)
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            if p.is_file():
+                try:
+                    shutil.copyfile(p, Path(str(p) + ".bak"))
+                except OSError:
+                    pass
             os.replace(tmp, p)
+
+    # -- المصادر: حذف يرجع، وإضافة ترجّع اللي كان -------------------------
+    def remember_source(self, src: Source) -> None:
+        """يخزّن المصدر قبل حذفه: بلوكه ومعرّفه وحدّه، حتى يرجع مثل ما كان."""
+        rec = {name: getattr(src, name) for name in _SOURCE_FIELDS}
+        items = [r for r in (self.extra.get("removed_sources") or [])
+                 if not (isinstance(r, dict) and str(r.get("key") or "").lower() == src.key.lower())]
+        items.insert(0, rec)
+        self.extra["removed_sources"] = items[:REMEMBER_LIMIT]
+
+    def remembered(self, key: str) -> Optional[Dict[str, Any]]:
+        want = str(key or "").strip().lower()
+        if not want:
+            return None
+        for rec in (self.extra.get("removed_sources") or []):
+            if isinstance(rec, dict) and str(rec.get("key") or "").strip().lower() == want:
+                return dict(rec)
+        return None
+
+    def forget_remembered(self, key: str) -> None:
+        want = str(key or "").strip().lower()
+        self.extra["removed_sources"] = [
+            r for r in (self.extra.get("removed_sources") or [])
+            if not (isinstance(r, dict) and str(r.get("key") or "").strip().lower() == want)
+        ]
+
+    def add_source(self, key: str, label: str = "") -> Optional[Source]:
+        """يضيف مصدر، وإذا كان محذوف قبل يرجع ببلوكه ومعرّفه وحدّه."""
+        k = str(key or "").strip()
+        if not k:
+            return None
+        if not k.startswith("@") and not k.lstrip("-").isdigit():
+            k = "@" + k.lstrip("@")
+        if any(s.key.strip().lower() == k.lower() for s in self.sources):
+            return None
+        rec = self.remembered(k)
+        if rec:
+            fields = {n: rec[n] for n in _SOURCE_FIELDS if n in rec}
+            src = Source(**fields)
+            src.key = k
+            if label and not src.label:
+                src.label = label
+            self.forget_remembered(k)
+        else:
+            src = Source(key=k, label=label)
+        self.sources.append(src)
+        return src
+
+    def remove_source(self, src: Source) -> bool:
+        """يحذف مصدر ويحفظ نسخة منه. آخر مصدر ما ينحذف."""
+        if len(self.sources) <= 1 or src not in self.sources:
+            return False
+        self.sources = [s for s in self.sources if s is not src]
+        self.remember_source(src)
+        return True
 
     # -- مساعدات ----------------------------------------------------------
     def delay_minutes(self) -> int:
@@ -223,7 +340,82 @@ class Settings:
         return "مباشر"
 
     def contact_for(self, src: Optional[Source]) -> tuple[str, str]:
-        """المعرّف والرقم المستخدمين لهذا المصدر (وإذا ما عنده، العام)."""
-        handle = (src.handle if src and src.handle else self.handle) or DEFAULT_HANDLE
-        phone = (src.whatsapp if src and src.whatsapp else self.whatsapp) or DEFAULT_WHATSAPP
+        """المعرّف والرقم المستخدمين لهذا المصدر (وإذا ما عنده، العام).
+
+        ما نرجع فراغ أبداً: أي قيمة فاضية أو مسافات ترجع للافتراضي، حتى ما ينشر
+        منشور ببلوك تعريف فاضي.
+        """
+        own_handle = (src.handle or "").strip() if src else ""
+        own_phone = (src.whatsapp or "").strip() if src else ""
+        handle = own_handle or (self.handle or "").strip() or DEFAULT_HANDLE
+        phone = own_phone or (self.whatsapp or "").strip() or DEFAULT_WHATSAPP
         return handle, phone
+
+
+def _migrate(obj: "Settings", from_version: int) -> None:
+    """ترحيل ملف قديم بدل رميه.
+
+    كل تغيير بالحقول يجي هون: نقرا القديم ونكتب الجديد، وما نمسح أي شي.
+    الإصدارات ١ و٢ نفس الحقول — الترقيم صار موجود بس حتى أي ترحيل جاي يكون آمن.
+    """
+    # تصحيح بيانات ناقصة: معرّف أو رقم فاضي = بلوك تعريف فاضي بالمنشور
+    obj.handle = (obj.handle or "").strip() or DEFAULT_HANDLE
+    obj.whatsapp = (obj.whatsapp or "").strip() or DEFAULT_WHATSAPP
+    for src in obj.sources:
+        src.handle = (src.handle or "").strip()
+        src.whatsapp = (src.whatsapp or "").strip()
+    if from_version >= SCHEMA_VERSION:
+        return
+    # (ماكو ترحيل مطلوب من ١ ل٢ — الحقول القديمة تنشال بـload وهي معروفة.)
+    return
+
+
+def _safe_tag(text: str) -> str:
+    keep = "".join(ch if (ch.isalnum() or ch in "._-") else "-" for ch in str(text or "").strip())
+    return keep.strip("-") or "backup"
+
+
+def snapshot_data(tag: str, keep: int = 3) -> Optional[Path]:
+    """نسخة أمان من الإعدادات والسجل قبل أول تشغيل لنسخة جديدة.
+
+    تنعمل مرة وحدة لكل رقم نسخة، ونخلي آخر `keep` نسخ بس.
+    """
+    base = app_data_dir()
+    folder = base / "backups" / _safe_tag(tag)
+    if folder.is_dir():
+        return folder
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    copied = False
+    for name in ("settings.json", "settings.json.bak", "history.db"):
+        src = base / name
+        if not src.is_file():
+            continue
+        try:
+            shutil.copy2(src, folder / name)
+            copied = True
+        except OSError:
+            pass
+    if not copied:
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
+        return None
+    _prune_snapshots(base / "backups", keep)
+    return folder
+
+
+def _prune_snapshots(root: Path, keep: int) -> None:
+    try:
+        folders = [d for d in root.iterdir() if d.is_dir()]
+    except OSError:
+        return
+    folders.sort(key=lambda d: d.stat().st_mtime if d.exists() else 0, reverse=True)
+    for old in folders[keep:]:
+        try:
+            shutil.rmtree(old)
+        except OSError:
+            pass

@@ -292,6 +292,18 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def pending_for_rebuild(self, limit: int = 500) -> List[Dict]:
+        """منشورات لسه بالانتظار، نصّها انبنى بنسخة قديمة، وما عدّلها هو بيده."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, text_original, text_final, source_key FROM items"
+                " WHERE status = ? AND COALESCE(edited, 0) = 0"
+                " AND text_original IS NOT NULL AND text_original <> ''"
+                " ORDER BY arrived_at, rowid LIMIT ?",
+                (HELD, int(limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def set_composed(self, key: str, value: bool) -> None:
         self._exec("UPDATE items SET composed = ? WHERE key = ?", (int(bool(value)), key))
 

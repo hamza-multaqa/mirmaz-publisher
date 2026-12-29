@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
-                               QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea,
-                               QSpinBox, QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from ..caption import DEFAULT_BLOCK
 from ..config import DEFAULT_HANDLE, DEFAULT_SOURCE, DEFAULT_WHATSAPP, Settings, Source
@@ -403,10 +403,13 @@ class SettingsPage(QWidget):
         if any(s.key.lower() == key.lower() for s in self.settings.sources):
             self.in_new_source.clear()
             return
-        self.settings.sources.append(Source(key=key))
+        back = self.settings.remembered(key)
+        self.settings.add_source(key)
         self.in_new_source.clear()
         self._rebuild_sources()
         self._rebuild_limits()
+        if back:
+            self.lbl_net.setText("رجّعنا @%s ببلوكه ومعرّفه وحدّه مثل ما كان." % key.lstrip("@"))
 
     def _sync_interval_hint(self, *_a) -> None:
         """يوضّح الفاصل بالساعات إذا كان أكبر من ٦٠ دقيقة."""
@@ -538,7 +541,7 @@ class SettingsPage(QWidget):
             return
         k = key if (key.startswith("@") or key.lstrip("-").isdigit()) else "@" + key
         if not any(s.key.lower() == k.lower() for s in self.settings.sources):
-            self.settings.sources.append(Source(key=k, label=name))
+            self.settings.add_source(k, name)
             self.settings.save()
         self._rebuild_sources()
         self._rebuild_limits()
@@ -553,9 +556,21 @@ class SettingsPage(QWidget):
     def _remove_source(self, src: Source) -> None:
         if len(self.settings.sources) <= 1:
             return
-        self.settings.sources = [s for s in self.settings.sources if s is not src]
+        keep = bool(src.block.strip()) or bool(src.handle.strip()) or bool(src.whatsapp.strip())
+        extra = "\n\nبلوكه ومعرّفه محفوظين — إذا رجّعته يرجع مثل ما كان." if keep else \
+                "\n\nإذا رجّعته يرجع بنفس الإعدادات."
+        ok = QMessageBox.question(
+            self, "حذف مصدر",
+            "أحذف @%s من حسابات المصادر؟%s" % (src.key.lstrip("@"), extra),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if ok != QMessageBox.Yes:
+            return
+        if not self.settings.remove_source(src):
+            return
         self._rebuild_sources()
         self._rebuild_limits()
+        self.lbl_net.setText("انحذف @%s — محفوظ إذا حبيت ترجّعه." % src.key.lstrip("@"))
 
     # ------------------------------------------------------------------
     def set_check(self, result: dict) -> None:

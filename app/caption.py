@@ -42,6 +42,37 @@ _RE_WA = re.compile(
 # «للحجز والاستفسار»
 _RE_HEAD = re.compile(r"للحجز\s*و\s*ال?استفسار")
 
+# لابل ببداية السطر ينتهي بنقطتين، بأي صياغة: «تلگرام :» / «تيليكرام المكتبة:» /
+# «Telegram:» — أي موظف أو مصدر جديد يكتبه على طريقته.
+# نسمح بشوية كلمات قبل الكلمة المفتاحية وبشوية كلمات بعدها، بس لازم نقطتين.
+_RE_TG_LINE = re.compile(
+    r"^[^:\n]{0,24}?(?:ت[ي]?ل[ي]?\s*(?:ك|غ|ج|ق)?رام|telegram|\btg\b)"
+    r"[^:\n]{0,16}?:", re.IGNORECASE
+)
+_RE_WA_LINE = re.compile(
+    r"^[^:\n]{0,24}?(?:(?:واتس|وتس)\s*[اآ]?ب(?:\s*اب)?|whats\s*app|\bwa\b)"
+    r"[^:\n]{0,16}?:", re.IGNORECASE
+)
+
+# قيمة موجودة بالنص بلا لابل: معرّف تليكرام أو رقم تلفون — نبدّلها بمكانها
+_RE_HANDLE_TOKEN = re.compile(r"(?<![\w@/.])@[A-Za-z0-9_.]{3,}")
+_RE_PHONE_TOKEN = re.compile(r"(?<![\d+])\+?\d[\d \t\-()]{7,}\d(?![\d])")
+_RE_DATEISH = re.compile(r"^\d{1,4}[-/]\d{1,2}[-/]\d{2,4}$")
+
+# المنشور بيه بلوك تعريفي من عند المصدر نفسه (مثل «احجز مقعدك الآن عبر مكتبة :»)
+# — هيك ما نضيف بلوك ثاني بنهاية المنشور.
+_RE_OWN_BLOCK = re.compile(r"(?:احجز|للحجز|الحجز|احصل|اطلب|تواصل).{0,60}(?:مكتبه|مكتبتنا)")
+
+# سطر لابل بقي فاضي (بلا معرّف ولا رقم) — ما ننشر منشور بيه هيك سطر
+_RE_EMPTY_TG = re.compile(
+    r"^(?:📱\s*)?(?:معر?ف\s*)?(?:ت[ي]?ل[ي]?\s*(?:ك|غ|ج|ق)?رام|telegram|tg)"
+    r"\s*(?:المكتبه|مكتبه)?\s*:\s*$", re.IGNORECASE
+)
+_RE_EMPTY_WA = re.compile(
+    r"^(?:📱\s*)?(?:رقم\s*)?(?:(?:واتس|وتس)\s*[اآ]?ب(?:\s*اب)?|whats\s*app|wa)"
+    r"\s*(?:المكتبه|مكتبه)?\s*:\s*$", re.IGNORECASE
+)
+
 _COLONS = ":：؛٬"
 
 TG_LABEL = "📱 معرّف تليكرام المكتبة:"
@@ -133,6 +164,34 @@ def _label_hit(text: str, ls: int, le: int, pattern: re.Pattern):
     return label_end, p, text[p:le]
 
 
+def _line_hit(text: str, ls: int, le: int, pattern: re.Pattern):
+    """لابل قصير ببداية السطر (نفس شكل _label_hit: نهاية اللابل، بداية القيمة، الباقي)."""
+    view, idx = _normalized_view(text, ls, le)
+    stripped = view.lstrip()
+    if not stripped:
+        return None
+    m = pattern.match(stripped)
+    if not m:
+        return None
+    lead = len(view) - len(stripped)
+    end_at = lead + m.end() - 1
+    if end_at >= len(idx):
+        return None
+    label_end = idx[end_at] + 1
+    p = label_end
+    while p < le and text[p] in " \t\u00a0":
+        p += 1
+    if p < le and text[p] in _COLONS:
+        p += 1
+    return label_end, p, text[p:le]
+
+
+def _short_style(text: str, ls: int, le: int) -> bool:
+    """سطر اللابل قصير («تلگرام :») مو الطويل («📱 معرّف تليكرام المكتبة:»)؟"""
+    view, _idx = _normalized_view(text, ls, le)
+    return "المكتبه" not in view
+
+
 def _find_labels(text: str, spans):
     """يدوّر اللابلين بأي مكان بالنص (مو بس بالنهاية)، وممكن يكونوا بنفس السطر."""
     tg = wa = None
@@ -145,7 +204,76 @@ def _find_labels(text: str, spans):
             hit = _label_hit(text, ls, le, _RE_WA)
             if hit:
                 wa = (ls, le, hit)
+    # ما لقينا اللابل الطويل: نجرّب القصير («تلگرام :» / «واتساب :»)
+    if tg is None:
+        for (ls, le) in spans:
+            hit = _line_hit(text, ls, le, _RE_TG_LINE)
+            if hit:
+                tg = (ls, le, hit)
+                break
+    if wa is None:
+        for (ls, le) in spans:
+            hit = _line_hit(text, ls, le, _RE_WA_LINE)
+            if hit:
+                wa = (ls, le, hit)
+                break
     return tg, wa
+
+
+def _has_own_block(text: str, spans) -> bool:
+    """المنشور بيه بلوك تعريفي من عند المصدر («احجز مقعدك الآن عبر مكتبة :»)
+    — هيك ما نضيف بلوك ثاني بنهايته."""
+    for (ls, le) in spans:
+        view, _idx = _normalized_view(text, ls, le)
+        if _RE_OWN_BLOCK.search(view):
+            return True
+    return False
+
+
+def _find_token(text: str, pattern: re.Pattern, want: str) -> Optional[Tuple[int, int]]:
+    """أول قيمة موجودة بالنص تطابق النمط (وغير القيمة المطلوبة أصلاً)."""
+    want = (want or "").strip()
+    for m in pattern.finditer(text or ""):
+        found = m.group(0).strip()
+        if found.lstrip("@").lower() == want.lstrip("@").lower():
+            continue
+        if _RE_DATEISH.match(found):
+            continue
+        if sum(ch.isdigit() for ch in found) < 9 and pattern is _RE_PHONE_TOKEN:
+            continue
+        return m.start(), m.end()
+    return None
+
+
+def strip_trailing_block(text: str, block: str) -> str:
+    """يشيل بلوك تعريف مكرّر بنهاية النص (لأن القيم انعبّت بمكانها)."""
+    body = (block or "").strip("\n").rstrip()
+    if not body or not text:
+        return text
+    out = text.rstrip()
+    if not out.endswith(body):
+        return text
+    head = out[: len(out) - len(body)].rstrip()
+    if head and _find_labels(head, _line_spans(head)) != (None, None):
+        return head
+    return text
+
+
+def empty_template_lines(text: str) -> List[str]:
+    """سطور «تلگرام :» أو «واتساب :» اللي بقيت فاضية بعد التعبئة.
+
+    وجودها يعني المنشور راح ينشر ببلوك فاضي — نرفض النشر ونقول السبب.
+    """
+    out: List[str] = []
+    for (ls, le) in _line_spans(text or ""):
+        raw = text[ls:le].strip()
+        if not raw:
+            continue
+        view, _idx = _normalized_view(text, ls, le)
+        view = view.strip()
+        if _RE_EMPTY_TG.match(view) or _RE_EMPTY_WA.match(view):
+            out.append(raw)
+    return out
 
 
 def _find_head(text: str, spans) -> Optional[int]:
@@ -194,7 +322,7 @@ def _nl(text: str) -> str:
 
 
 _RE_HANDLE_VALUE = re.compile(r"^@?[A-Za-z0-9_.]{3,}")
-_RE_PHONE_VALUE = re.compile(r"^\+?[0-9][0-9 \t\-()]{4,}[0-9]")
+_RE_PHONE_VALUE = re.compile(r"^\+?[0-9][0-9 \t\-()]{2,}[0-9]")
 
 
 def _value_span(text: str, ls: int, le: int, hit, kind: str = "handle") -> Tuple[int, int]:
@@ -220,7 +348,7 @@ def _value_span(text: str, ls: int, le: int, hit, kind: str = "handle") -> Tuple
 
 
 def _compute_edits(text: str, handle: str, phone: str,
-                   block_text: str = "") -> List[_Edit]:
+                   block_text: str = "", allow_append: bool = True) -> List[_Edit]:
     """كل التعديلات المطلوبة على النص (تُستخدم للنص والتنسيقات سوية).
 
     block_text: بلوك التعريف الجاهز (نص) اللي ينضاف إذا المنشور ما بيه فراغات.
@@ -240,14 +368,26 @@ def _compute_edits(text: str, handle: str, phone: str,
         ls, le, hit = wa
         start, end = _value_span(text, ls, le, hit, "phone")
         edits.append(_Edit(start, end, _sep(text, start) + phone))
-    # سطر ناقص: نضيفه جنب أخوه
+    # سطر ناقص: نضيفه جنب أخوه، بنفس شكل اللابل الموجود
     if tg and not wa and phone:
         ls, le, _hit = tg
-        edits.append(_Edit(le, le, nl + WA_LABEL + " " + phone))
+        label = "واتساب : " if _short_style(text, ls, le) else (WA_LABEL + " ")
+        edits.append(_Edit(le, le, nl + label + phone))
     if wa and not tg and handle:
         ls, le, _hit = wa
-        edits.append(_Edit(ls, ls, TG_LABEL + " " + handle + nl))
-    if tg or wa:
+        label = "تلگرام : " if _short_style(text, ls, le) else (TG_LABEL + " ")
+        edits.append(_Edit(ls, ls, label + handle + nl))
+    # ماكو لابل: ندوّر القيمة نفسها وين ما كانت ونبدّلها بمكانها
+    if not tg and handle:
+        span = _find_token(text, _RE_HANDLE_TOKEN, handle)
+        if span:
+            edits.append(_Edit(span[0], span[1], handle))
+    if not wa and phone:
+        span = _find_token(text, _RE_PHONE_TOKEN, phone)
+        if span:
+            edits.append(_Edit(span[0], span[1], phone))
+
+    if edits or not allow_append:
         return edits
 
     # ماكو فراغات (منشورات أبواب وأمثالها): بلوك التعريف
@@ -316,9 +456,15 @@ def compose_ex(text: str, handle: str, phone: str, block: str = "",
     if not handle and not phone:
         return text, "untouched"
     spans = _line_spans(text)
-    tg, wa = _find_labels(text, spans)
-    if tg or wa:
-        return _apply(text, _compute_edits(text, handle, phone)), "fill", ""
+    # ١) تعبئة بمكانها: لابل معروف، أو قيمة موجودة بالنص
+    fill_edits = _compute_edits(text, handle, phone, allow_append=False)
+    if fill_edits:
+        out = _apply(text, fill_edits)
+        out = strip_trailing_block(out, render_block(block or DEFAULT_BLOCK, handle, phone))
+        return out, "fill", ""
+    # المنشور عنده بلوكه التعريفي من المصدر: نعبّي مكانه بس، وما نضيف بلوك ثاني
+    if _has_own_block(text, spans):
+        return text, "untouched", ""
     body = render_block(block or DEFAULT_BLOCK, handle, phone) if append_block else ""
     if not body:
         return text, "untouched", ""

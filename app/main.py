@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from app import autostart, tls, update
 from app.bot_worker import BotWorker
-from app.config import Settings
+from app.config import Settings, snapshot_data
 from app.paths import APP_TITLE, APP_VERSION, app_data_dir, assets_dir, setup_logging
 from app.store import Store
 from app.ui.checklist import ChecklistDialog
@@ -53,6 +53,13 @@ def main() -> int:
         return 0
 
     settings = Settings.load()
+    # نسخة أمان من الإعدادات والسجل قبل أي تشغيل لنسخة جديدة — تحديث ما يضيّع بيانات
+    try:
+        snap = snapshot_data(APP_VERSION)
+        if snap is not None:
+            log.info("نسخة أمان من البيانات: %s", snap)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("نسخة الأمان ما انعملت: %s", exc)
     store = Store()
     interrupted = store.recover_interrupted()
     if interrupted:
@@ -61,6 +68,13 @@ def main() -> int:
              settings.destination_label())
 
     worker = BotWorker(settings, store)
+    # المنشورات المنتظرة: نعيد بناء بلوك التعريف بنص النسخة الحالية قبل أي نشر
+    try:
+        fixed = worker.rebuild_pending()
+        if fixed:
+            log.info("تحديث نصوص المنتظرة: %d", fixed)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("إعادة بناء المنتظرة ما اشتغلت: %s", exc)
     worker.start()
 
     win = MainWindow(settings, store, worker, handoff_error=handoff_error)

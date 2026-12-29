@@ -267,5 +267,84 @@ class TestLabelsAnywhere(unittest.TestCase):
         self.assertTrue(out.startswith("معرّف تليكرام المكتبة: @mlq_tb"))
 
 
+class GeneralTemplateTest(unittest.TestCase):
+    """بلوك التعريف لازم ينعبّى بأي صياغة يكتبها أي مصدر — مو صياغة أبواب بس."""
+
+    H = "@mlq_tb"
+    P = "07721355700"
+
+    def compose(self, text):
+        from app.caption import compose_ex
+        return compose_ex(text, self.H, self.P, "", True)
+
+    def test_short_arabic_labels_filled_in_place(self):
+        text = ("منهج العربي 💙\n\n"
+                "🔴 احجز مقعدك الآن عبر مكتبة :\n"
+                "تلگرام :\n"
+                "واتساب :\n\n"
+                "🏆 ابدأ رحلتك")
+        out, how, block = self.compose(text)
+        self.assertEqual(how, "fill")
+        self.assertEqual(block, "")
+        self.assertIn("تلگرام : @mlq_tb", out)
+        self.assertIn("واتساب : 07721355700", out)
+        self.assertNotIn("للحجز والاستفسار", out)      # ما انضاف بلوك ثاني
+        self.assertTrue(out.endswith("🏆 ابدأ رحلتك"))
+
+    def test_english_labels_filled(self):
+        out, how, _b = self.compose("New course.\n\nContact us\nTelegram:\nWhatsApp:\n\nThanks")
+        self.assertEqual(how, "fill")
+        self.assertIn("Telegram: @mlq_tb", out)
+        self.assertIn("WhatsApp: 07721355700", out)
+        self.assertNotIn("للحجز", out)
+
+    def test_bare_handle_and_number_replaced_where_they_sit(self):
+        out, how, _b = self.compose("كورس جديد 🔥\n\nتواصل ويانا على @old_handle أو 0770 123 4567\n\nشكراً")
+        self.assertEqual(how, "fill")
+        self.assertIn("@mlq_tb", out)
+        self.assertIn(self.P, out)
+        self.assertNotIn("@old_handle", out)
+        self.assertNotIn("0770 123 4567", out)
+        self.assertNotIn("للحجز", out)
+
+    def test_international_number_format_replaced(self):
+        out, how, _b = self.compose("كورس\n\nواتساب : +964 770 123 4567")
+        self.assertEqual(how, "fill")
+        self.assertIn("واتساب : " + self.P, out)
+        self.assertNotIn("+964", out)
+
+    def test_own_block_without_labels_is_left_alone(self):
+        text = "كورس جديد 🔥\n\nاحجز مقعدك الآن عبر مكتبة :\n\nشكراً"
+        out, how, _b = self.compose(text)
+        self.assertEqual(how, "untouched")
+        self.assertEqual(out, text)                    # ما نضيف بلوك مكرّر
+
+    def test_nothing_found_appends_once(self):
+        out, how, block = self.compose("منشور عادي بلا معلومات تواصل")
+        self.assertEqual(how, "append")
+        self.assertTrue(block)
+        self.assertEqual(out.count("للحجز والاستفسار"), 1)
+        self.assertEqual(out.count("@mlq_tb"), 1)
+        self.assertEqual(out.count(self.P), 1)
+
+    def test_empty_lines_detected(self):
+        from app.caption import empty_template_lines
+        self.assertEqual(len(empty_template_lines("تلگرام :\nواتساب :")), 2)
+        self.assertEqual(empty_template_lines("تلگرام : @x\nواتساب : 0770"), [])
+
+    def test_filled_output_has_no_empty_lines(self):
+        from app.caption import empty_template_lines
+        out, _how, _b = self.compose("تلگرام :\nواتساب :")
+        self.assertEqual(empty_template_lines(out), [])
+
+    def test_duplicate_trailing_block_is_stripped(self):
+        from app.caption import DEFAULT_BLOCK, render_block, strip_trailing_block
+        block = render_block(DEFAULT_BLOCK, self.H, self.P)
+        text = "تلگرام : @mlq_tb\nواتساب : 07721355700\n\n" + block
+        self.assertEqual(strip_trailing_block(text, block),
+                         "تلگرام : @mlq_tb\nواتساب : 07721355700")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
