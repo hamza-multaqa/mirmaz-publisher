@@ -169,9 +169,35 @@ class Chip(QLabel):
         bg.setAlpha(28)
         self.setStyleSheet(
             "QLabel { color: %s; background: rgba(%d,%d,%d,%d); border-radius: 8px;"
-            " padding: 2px 8px; font-size: 11px; font-weight: 700; font-family: '%s'; }"
+            " padding: 3px 10px; font-size: 13px; font-weight: 700; font-family: '%s'; }"
             % (col, bg.red(), bg.green(), bg.blue(), bg.alpha(), fam("text"))
         )
+
+
+class ElidedLabel(QLabel):
+    """لابل بسطر واحد يقصّ النص بنقاط بدل ما يتقطّع."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self._full = text or ""
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._apply()
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt API)
+        self._full = text or ""
+        self._apply()
+
+    def fullText(self) -> str:
+        return self._full
+
+    def resizeEvent(self, ev) -> None:
+        super().resizeEvent(ev)
+        self._apply()
+
+    def _apply(self) -> None:
+        fm = self.fontMetrics()
+        flat = " ".join(self._full.split())
+        super().setText(fm.elidedText(flat, Qt.ElideRight, max(24, self.width() - 2)))
 
 
 class Separator(QFrame):
@@ -206,12 +232,15 @@ def stat_card(value: str, caption: str, tone: str = "accent") -> tuple:
     """كرت رقم صغير: يرجع (الكرت، لابل الرقم)."""
     f = card(shadow=False)
     v = QVBoxLayout(f)
-    v.setContentsMargins(14, 10, 14, 10)
+    v.setContentsMargins(16, 12, 16, 12)
     v.setSpacing(2)
     num = QLabel(value)
     num.setProperty("role", "statnum")
     num.setAlignment(Qt.AlignRight | Qt.AlignAbsolute)
-    num.setStyleSheet("color:%s;" % C.get(tone, C["accent"]))
+    col = C.get(tone)
+    if not col:
+        col = tone if str(tone).startswith("#") else C["accent"]
+    num.setStyleSheet("color:%s;" % col)
     cap = QLabel(caption)
     cap.setProperty("role", "statcap")
     cap.setAlignment(Qt.AlignRight | Qt.AlignAbsolute)

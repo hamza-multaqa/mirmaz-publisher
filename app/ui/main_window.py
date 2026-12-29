@@ -18,9 +18,9 @@ from ..store import FAILED, HELD, IGNORED, SENT, UNKNOWN, Store
 from ..update_thread import UpdateThread
 from .checklist import ChecklistDialog
 from .settings_page import SettingsPage
-from .theme import C
-from .widgets import (Chip, StatusDot, brand, button, card, h1, h2, muted, nav_button,
-                      stat_card, sub)
+from .theme import C, paint_glow
+from .widgets import (Chip, ElidedLabel, StatusDot, brand, button, card, h1, h2, muted,
+                      nav_button, stat_card, sub)
 
 def _due_text(due_at) -> str:
     """نص العدّاد التنازلي للمنشور المؤجّل."""
@@ -166,7 +166,7 @@ class PreviewDialog(QDialog):
         txt = QLabel(row.get("text_final") or "بلا نص")
         txt.setWordWrap(True)
         txt.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        txt.setStyleSheet("font-size:14px;")
+        txt.setStyleSheet("font-size:16px;")
         pl.addWidget(txt)
         il.addWidget(post)
         il.addStretch(1)
@@ -198,8 +198,8 @@ class MainWindow(QWidget):
         self._detail = ""
         self._checklist = None
         self.setWindowTitle(APP_TITLE)
-        self.setMinimumSize(940, 640)
-        self.resize(1040, 720)
+        self.setMinimumSize(1000, 680)
+        self.resize(1140, 780)
         self.setLayoutDirection(Qt.RightToLeft)
         self._build()
         self._wire()
@@ -213,13 +213,17 @@ class MainWindow(QWidget):
         if self.handoff_error:
             self._set_status("error", self.handoff_error)
 
+    def paintEvent(self, ev) -> None:
+        super().paintEvent(ev)
+        paint_glow(self)
+
     # ------------------------------------------------------------------
     # البناء
     # ------------------------------------------------------------------
     def _build(self) -> None:
         root = QHBoxLayout(self)
-        root.setContentsMargins(14, 14, 14, 14)
-        root.setSpacing(14)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(16)
         root.addWidget(self._build_rail())
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_dashboard())
@@ -238,15 +242,15 @@ class MainWindow(QWidget):
     def _build_rail(self) -> QWidget:
         rail = QFrame()
         rail.setProperty("role", "rail")
-        rail.setFixedWidth(226)
+        rail.setFixedWidth(252)
         rl = QVBoxLayout(rail)
-        rl.setContentsMargins(14, 16, 14, 14)
-        rl.setSpacing(6)
+        rl.setContentsMargins(16, 18, 16, 16)
+        rl.setSpacing(7)
 
         logo = QLabel()
         pm = QPixmap(str(assets_dir() / "logo.png"))
         if not pm.isNull():
-            logo.setPixmap(pm.scaled(56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            logo.setPixmap(pm.scaled(62, 62, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         logo.setAlignment(Qt.AlignCenter)
         rl.addWidget(logo)
         t = brand(APP_TITLE)
@@ -268,13 +272,13 @@ class MainWindow(QWidget):
         box = QFrame()
         box.setProperty("role", "soft")
         bl = QVBoxLayout(box)
-        bl.setContentsMargins(12, 10, 12, 10)
+        bl.setContentsMargins(14, 12, 14, 12)
         bl.setSpacing(5)
         row = QHBoxLayout()
         self.dot = StatusDot()
         row.addWidget(self.dot)
         self.lbl_rail_status = QLabel("غير متصل")
-        self.lbl_rail_status.setStyleSheet("font-weight:bold; font-size:13px;")
+        self.lbl_rail_status.setStyleSheet("font-weight:bold; font-size:15px;")
         row.addWidget(self.lbl_rail_status, 1)
         bl.addLayout(row)
         self.lbl_rail_detail = muted("—")
@@ -289,7 +293,7 @@ class MainWindow(QWidget):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
+        lay.setSpacing(14)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 2, 0, 0)
@@ -301,13 +305,13 @@ class MainWindow(QWidget):
 
         status = card(shadow=False)
         sl = QVBoxLayout(status)
-        sl.setContentsMargins(16, 13, 16, 13)
+        sl.setContentsMargins(18, 15, 18, 15)
         sl.setSpacing(6)
         row = QHBoxLayout()
         self.dot_dash = StatusDot()
         row.addWidget(self.dot_dash)
         self.lbl_dash_status = QLabel("غير متصل")
-        self.lbl_dash_status.setStyleSheet("font-weight:bold; font-size:15px;")
+        self.lbl_dash_status.setStyleSheet("font-weight:bold; font-size:17px;")
         row.addWidget(self.lbl_dash_status)
         row.addStretch(1)
         self.btn_check = button("فحص الإعداد", "ghost")
@@ -318,7 +322,7 @@ class MainWindow(QWidget):
         lay.addWidget(status)
 
         stats = QHBoxLayout()
-        stats.setSpacing(10)
+        stats.setSpacing(12)
         self.stat_widgets = {}
         for key, cap in (("pending", "بالانتظار"), ("sent", "اننشر"),
                          ("failed", "فشل"), ("today", "وصل اليوم")):
@@ -331,7 +335,7 @@ class MainWindow(QWidget):
 
         dest = card(shadow=False)
         dl = QVBoxLayout(dest)
-        dl.setContentsMargins(16, 13, 16, 13)
+        dl.setContentsMargins(18, 15, 18, 15)
         dl.setSpacing(8)
         dl.addWidget(h2("وين يروح المنشور؟"))
         drow = QHBoxLayout()
@@ -343,13 +347,13 @@ class MainWindow(QWidget):
         dl.addLayout(drow)
         self.lbl_dest = QLabel("")
         self.lbl_dest.setWordWrap(True)
-        self.lbl_dest.setStyleSheet("font-weight:bold; font-size:13px;")
+        self.lbl_dest.setStyleSheet("font-weight:bold; font-size:15px;")
         dl.addWidget(self.lbl_dest)
-        lay.addWidget(dest)
+        dl.addStretch(1)
 
         recent = card(shadow=False)
         rll = QVBoxLayout(recent)
-        rll.setContentsMargins(16, 13, 16, 13)
+        rll.setContentsMargins(18, 15, 18, 15)
         rll.setSpacing(8)
         top = QHBoxLayout()
         top.addWidget(h2("آخر منشور واصل"))
@@ -365,8 +369,29 @@ class MainWindow(QWidget):
         self.btn_open_recent = button("افتح المنشورات الواردة", "ghost")
         brow.addWidget(self.btn_open_recent)
         rll.addLayout(brow)
-        lay.addWidget(recent)
-        lay.addStretch(1)
+        rll.addStretch(1)
+
+        pair = QHBoxLayout()
+        pair.setSpacing(14)
+        pair.addWidget(dest, 1)
+        pair.addWidget(recent, 1)
+        lay.addLayout(pair)
+
+        log_card = card(shadow=False)
+        lgl = QVBoxLayout(log_card)
+        lgl.setContentsMargins(18, 15, 18, 15)
+        lgl.setSpacing(10)
+        lgtop = QHBoxLayout()
+        lgtop.addWidget(h2("آخر المنشورات"))
+        lgtop.addStretch(1)
+        self.btn_open_log = button("افتح السجل", "ghost")
+        lgtop.addWidget(self.btn_open_log)
+        lgl.addLayout(lgtop)
+        self.recent_box = QVBoxLayout()
+        self.recent_box.setSpacing(9)
+        lgl.addLayout(self.recent_box)
+        lay.addWidget(log_card, 1)
+        lay.addStretch(0)
         return page
 
     def _build_incoming(self) -> QWidget:
@@ -401,7 +426,7 @@ class MainWindow(QWidget):
         dl.setSpacing(10)
         c = card(shadow=False)
         cl = QVBoxLayout(c)
-        cl.setContentsMargins(16, 13, 16, 13)
+        cl.setContentsMargins(18, 15, 18, 15)
         cl.setSpacing(8)
         top = QHBoxLayout()
         self.lbl_meta = muted("اختار منشور من القائمة")
@@ -440,7 +465,7 @@ class MainWindow(QWidget):
         cl.addWidget(self.lbl_orig)
         self.lbl_due = QLabel("")
         self.lbl_due.setWordWrap(True)
-        self.lbl_due.setStyleSheet("color:%s; font-weight:bold; font-size:13px;" % C["warn"])
+        self.lbl_due.setStyleSheet("color:%s; font-weight:bold; font-size:15px;" % C["warn"])
         self.lbl_due.hide()
         cl.addWidget(self.lbl_due)
         self.btn_orig = button("شوف النص الأصلي", "ghost")
@@ -509,6 +534,7 @@ class MainWindow(QWidget):
         self.btn_dest_me.clicked.connect(lambda: self._set_dest(True))
         self.btn_dest_ch.clicked.connect(lambda: self._set_dest(False))
         self.btn_open_recent.clicked.connect(lambda: self._set_page(1))
+        self.btn_open_log.clicked.connect(lambda: self._set_page(2))
         self._showing_orig = False
 
     def _set_page(self, idx: int) -> None:
@@ -771,9 +797,37 @@ class MainWindow(QWidget):
             row = last[0]
             self.lbl_recent_time.setText(_when(row.get("arrived_at", "")))
             self.lbl_recent_body.setText(_short(row.get("text_final") or "", 220))
+        self._fill_recent()
         self.refresh_inbox()
         self._fill_history([r for r in self.store.items(limit=120)
                             if r.get("status") != HELD])
+
+    def _fill_recent(self) -> None:
+        """آخر المنشورات بلوحة التحكم — قراءة بس، نفس بيانات السجل."""
+        while self.recent_box.count():
+            item = self.recent_box.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        rows = [r for r in self.store.items(limit=14) if r.get("status") != HELD][:4]
+        if not rows:
+            lbl = muted("بعد ما ينشر أول منشور راح يطلع هنا.")
+            self.recent_box.addWidget(lbl)
+            return
+        for row in rows:
+            line = QWidget()
+            ll = QHBoxLayout(line)
+            ll.setContentsMargins(0, 0, 0, 0)
+            ll.setSpacing(10)
+            st, tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
+            body = ElidedLabel(row.get("text_final") or "بلا نص")
+            ll.addWidget(body, 1)
+            ll.addWidget(Chip(st, tone), 0, Qt.AlignVCenter)
+            when = QLabel(_when(row.get("arrived_at", "")))
+            when.setStyleSheet("color:%s; font-size:14px;" % C["muted"])
+            ll.addWidget(when, 0, Qt.AlignVCenter)
+            self.recent_box.addWidget(line)
 
     def refresh_inbox(self) -> None:
         rows = self.store.pending()
@@ -845,11 +899,11 @@ class MainWindow(QWidget):
     def _history_row(self, row: dict) -> QWidget:
         f = card(shadow=False)
         lay = QVBoxLayout(f)
-        lay.setContentsMargins(14, 11, 14, 11)
+        lay.setContentsMargins(16, 13, 16, 13)
         lay.setSpacing(6)
         top = QHBoxLayout()
         when = QLabel(_when(row.get("arrived_at") or ""))
-        when.setStyleSheet("color:%s; font-size:12px;" % C["muted"])
+        when.setStyleSheet("color:%s; font-size:14px;" % C["muted"])
         top.addWidget(when)
         top.addStretch(1)
         st, tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
@@ -860,15 +914,15 @@ class MainWindow(QWidget):
         lay.addWidget(body)
         if row.get("needs_review"):
             note = muted("ما عرفت أضيف بلوكنا لهذا المنشور — راجعه بنفسك.")
-            note.setStyleSheet("color:%s; font-size:11px;" % C["err"])
+            note.setStyleSheet("color:%s; font-size:13px;" % C["err"])
             lay.addWidget(note)
         elif row.get("composed"):
             note = muted("بلوك التعريف من عندنا — دقّق النص قبل النشر.")
-            note.setStyleSheet("color:%s; font-size:11px;" % C["warn"])
+            note.setStyleSheet("color:%s; font-size:13px;" % C["warn"])
             lay.addWidget(note)
         if row.get("error"):
             err = muted(_short(row["error"], 90))
-            err.setStyleSheet("color:%s; font-size:11px;" % C["err"])
+            err.setStyleSheet("color:%s; font-size:13px;" % C["err"])
             lay.addWidget(err)
         rowb = QHBoxLayout()
         rowb.addStretch(1)

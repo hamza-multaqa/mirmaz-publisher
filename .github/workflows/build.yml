@@ -40,7 +40,7 @@ jobs:
             url     = 'https://github.com/hamza-multaqa/mirmaz-publisher/releases/latest/download/MultaqaPublisher.exe'
             sha256  = $sha
             size    = $size
-            notes   = 'أيقونة جديدة: شعار تليكرام العنابي بدل الطيّارة القديمة. ما تغيّر شي بالشغل — نفس ميزات 1.3.6.'
+            notes   = 'شكل جديد وخط أكبر. نفس الشغل بالضبط — نفس المنشورات والإعدادات والقواعد.'
           }
           $json = ($manifest | ConvertTo-Json) + "`n"
           [System.IO.File]::WriteAllText((Join-Path $PWD 'update.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
@@ -48,9 +48,9 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.7
-          name: ناشر الملتقى 1.3.7
-          body: "ناشر الملتقى 1.3.7\n\n- أيقونة جديدة: شعار تليكرام — الطيّارة داخل الدائرة — بلون البرنامج العنابي، على نفس بلاطة المكتبة.\n- ما تغيّر شي بالشغل: نفس ميزات 1.3.6 (فترة بين المنشورات، حد لكل مصدر، معاينة، تحديث ذاتي)."
+          tag_name: v1.4.0
+          name: ناشر الملتقى 1.4.0
+          body: "ناشر الملتقى 1.4.0\n\n- شكل جديد بالكامل: خلفية غامقة، بطاقات مرتبة، شريط جانبي، وألوان البرنامج العنابية — نفس التصميم اللي وافقت عليه.\n- الخط أكبر من التصميم بحوالي 15% عشان يكون أوضح على الشاشة.\n- ما تغيّر شي بالشغل: نفس المنشورات والإعدادات والقواعد — فترة بين المنشورات، حد لكل مصدر، معاينة، تحديث ذاتي."
           files: |
             dist/MultaqaPublisher.exe
             update.json
