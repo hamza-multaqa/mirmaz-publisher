@@ -287,10 +287,10 @@ class BotWorker(QThread):
             log.warning("منشور ما انعرف نصه (%s) — ناطي تدقيق", key)
         auto = ((not catchup) and bool(self.settings.auto_publish) and bool(photo_id)
                 and not needs_review)
+        # التأخير = حد أدنى قبل النشر. الفاصل بين المنشورات وحد المصدر يتحدّدون
+        # بالطابور (_plan_queue) لأنهم يعتمدون على اللي اننشر قبله.
         delay = self.settings.delay_minutes() if auto else 0
-        due_at = int(time.time()) + delay * 60 if delay else 0
-        if due_at:
-            auto = False        # ما ينشر هلّق — ينشر _publish_due لما يخلص الوقت
+        floor = int(time.time()) + delay * 60 if delay else 0
         added = self.store.add(
             key, chat_id, msg_id, text, final,
             status=HELD, auto=auto,
@@ -304,11 +304,12 @@ class BotWorker(QThread):
         )
         if not added:
             return False
-        if due_at:
-            self.store.set_due(key, due_at)
-            log.info("منشور مؤجّل %s — ينشر بعد %d دقيقة", key, delay)
+        if floor:
+            self.store.set_due(key, floor)
+            log.info("منشور مؤجّل %s — ما ينشر قبل %d دقيقة", key, delay)
         if photo_id:
             self._fetch_photo(key, photo_id)
+        row_now = self.store.get(key) or {}
         data = {
             "key": key,
             "msg_id": msg_id,
@@ -324,12 +325,14 @@ class BotWorker(QThread):
             "composed": how == "append",
             "how": how,
             "needs_review": needs_review,
-            "due_at": due_at,
+            "due_at": int(row_now.get("due_at") or 0),
+            "wait_reason": row_now.get("wait_reason") or "",
         }
-        log.info("وصل منشور %s (جلب=%s تلقائي=%s)", key, catchup, auto)
+        log.info("وصل منشور %s (جلب=%s مؤهّل للنشر التلقائي=%s)", key, catchup, auto)
         self.sig_item.emit(data)
         if auto:
-            self._publish(key, manual=False)   # نفس الخيط: الجلب والنشر بالتسلسل
+            # نفس الخيط: نرتّب الطابور، وإذا صار دوره هلّق ينشر
+            self._publish_due()
         return True
 
     def _on_edit(self, msg: Dict[str, Any]) -> None:
@@ -410,20 +413,92 @@ class BotWorker(QThread):
     # ------------------------------------------------------------------
     # النشر المؤجّل
     # ------------------------------------------------------------------
-    def _publish_due(self) -> None:
-        """ينشر أي منشور خلص وقت تأخيره (ويحترم الإلغاء والتعديل)."""
-        if not self.settings.auto_publish:
+    def _source(self, key: str) -> Optional[Source]:
+        """حساب المصدر من مفتاحه."""
+        want = (key or "").strip()
+        for src in self.settings.sources:
+            if (src.key or "").strip() == want:
+                return src
+        return None
+
+    @staticmethod
+    def _period_start(src: Source) -> str:
+        """بداية المدة اللي ينحسب بيها حد المصدر (اليوم أو الشهر)."""
+        now = datetime.now()
+        if src.period() == "month":
+            return now.strftime("%Y-%m-01 00:00:00")
+        return now.strftime("%Y-%m-%d 00:00:00")
+
+    def _plan_queue(self) -> None:
+        """يرتّب طابور الانتظار: فاصل بين المنشورات + حد لكل مصدر.
+
+        يشتغل كل جولة جلب وبعد كل نشر وعند الفتح، ووقت آخر نشر محفوظ بالسجل —
+        فالفاصل وحد المصدر يكمّلون بعد إغلاق التطبيق وإعادة فتحه.
+        """
+        s = self.settings
+        if not s.auto_publish:
             return
         try:
-            rows = self.store.due(int(time.time()))
+            rows = self.store.schedulable()
         except Exception as exc:  # noqa: BLE001
-            log.warning("فحص المؤجّلة: %s", exc)
+            log.warning("ترتيب الطابور: %s", exc)
             return
+        if not rows:
+            return
+        now = int(time.time())
+        interval = s.interval_minutes() * 60
+        next_ok = now
+        if interval:
+            last = self.store.last_publish_ts()
+            if last:
+                next_ok = max(now, last + interval)
+        counts: Dict[str, int] = {}
         for row in rows:
-            key = row["key"]
+            src_key = row.get("source_key") or ""
+            src = self._source(src_key)
+            reason = ""
+            if src is not None and src.limit():
+                if src_key not in counts:
+                    counts[src_key] = self.store.count_published(
+                        src_key, self._period_start(src))
+                if counts[src_key] >= src.limit():
+                    reason = "وصل حد المصدر (%s) — ينشر %s" % (
+                        src.limit_label(),
+                        "بكرة" if src.period() == "day" else "الشهر الجاي")
+                else:
+                    counts[src_key] += 1
+            if reason:
+                if row.get("due_at") is not None:
+                    self.store.clear_due(row["key"])
+                if (row.get("wait_reason") or "") != reason:
+                    self.store.set_wait_reason(row["key"], reason)
+                continue
+            slot = max(next_ok, int(row.get("due_at") or 0), now)
+            next_ok = slot + interval
+            if int(row.get("due_at") or 0) != slot:
+                self.store.set_due(row["key"], slot)
+            if row.get("wait_reason"):
+                self.store.set_wait_reason(row["key"], "")
+
+    def _publish_due(self) -> None:
+        """ينشر المنشور اللي صار دوره (فاصل المنشورات + حد المصدر + التأخير)."""
+        if not self.settings.auto_publish:
+            return
+        for _ in range(6):
+            self._plan_queue()
+            try:
+                rows = self.store.due(int(time.time()))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("فحص المؤجّلة: %s", exc)
+                return
+            if not rows:
+                return
+            key = rows[0]["key"]
             self.store.clear_due(key)
-            log.info("وقت التأخير خلص — نشر %s", key)
+            log.info("دور المنشور جاء — نشر %s", key)
             self._publish(key, manual=False)
+            if (self.store.get(key) or {}).get("status") != SENT:
+                return      # فشل النشر: ما نكمل على اللي بعده
 
     # ------------------------------------------------------------------
     # النشر

@@ -19,7 +19,7 @@ from app.caption import build_caption, compose_ex  # noqa: E402
 from app.config import Settings, Source  # noqa: E402
 from app.store import Store  # noqa: E402
 from app.ui.checklist import ChecklistDialog  # noqa: E402
-from app.ui.main_window import MainWindow  # noqa: E402
+from app.ui.main_window import MainWindow, PreviewDialog  # noqa: E402
 from app.ui.theme import apply_theme  # noqa: E402
 
 OUT = Path("/workspace/shots")
@@ -127,9 +127,10 @@ def main() -> None:
     settings.setup_done = True
     settings.auto_publish = True
     settings.publish_delay = 10
+    settings.publish_interval = 120
     settings.sources = [
-        Source(key="@Mirmaz_Commercial", label="مرمزان التجاري"),
-        Source(key="@Abwaab_Iraq", label="أبواب"),
+        Source(key="@Mirmaz_Commercial", label="مرمزان التجاري", limit_count=2),
+        Source(key="@Abwaab_Iraq", label="أبواب", limit_count=3),
     ]
 
     data_dir = Path(os.environ["APPDATA"]) / "MultaqaPublisher"
@@ -190,6 +191,7 @@ def main() -> None:
 
     import time as _t
     store.set_due("777:88", int(_t.time()) + 7 * 60)
+    store.set_wait_reason("9001:430", "وصل حد المصدر (2 باليوم) — ينشر بكرة")
 
     store.remember_chat(555, "Mirmaz_Commercial", "مرمزان التجاري", "2026-12-27 13:42:11")
     store.remember_chat(555, "Mirmaz_Commercial", "مرمزان التجاري", "2026-12-27 11:20:02")
@@ -214,6 +216,22 @@ def main() -> None:
     win.lst.setCurrentRow(1)
     grab(win, "2b-incoming-review.png")
 
+    # منشور واقف لأن مصدره وصل حده
+    for i in range(win.lst.count()):
+        if win.lst.item(i).data(Qt.UserRole) == "9001:430":
+            win.lst.setCurrentRow(i)
+            break
+    grab(win, "2c-incoming-limit.png")
+
+    # الطابور فاضي (حالة حمزة بالصورة): لازم يبيّن ليش فاضي، مو شاشة ميتة
+    empty_store = Store(data_dir / "empty.db")
+    empty_store.clear_all()
+    empty = MainWindow(settings, empty_store, worker)
+    empty.resize(1040, 720)
+    empty._set_page(1)
+    empty.refresh_inbox()
+    grab(empty, "2d-incoming-empty.png")
+
     win._set_page(2)
     grab(win, "3-history.png")
 
@@ -232,6 +250,15 @@ def main() -> None:
         bar = area.verticalScrollBar()
         bar.setValue(bar.maximum())
     grab(win, "4b-settings-sources.png")
+    # كارت حد النشر لكل مصدر
+    for area in win.settings_page.findChildren(type(win.history_area)):
+        bar = area.verticalScrollBar()
+        bar.setValue(int(bar.maximum() * 0.62))
+    grab(win, "4c-settings-limits.png")
+
+    pv = PreviewDialog(store.get("9001:441"), None)
+    pv.resize(580, 780)
+    grab(pv, "7-preview.png")
 
     dlg = ChecklistDialog(settings, worker, None)
     dlg.resize(600, 660)

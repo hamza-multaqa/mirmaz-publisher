@@ -122,6 +122,66 @@ class ItemDialog(QDialog):
         lay.addLayout(rowb)
 
 
+class PreviewDialog(QDialog):
+    """معاينة المنشور بحجمه الكامل — الصورة والنص مثل ما راح يطلعون بالقناة."""
+
+    def __init__(self, row: dict, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("معاينة المنشور")
+        self.setLayoutDirection(Qt.RightToLeft)
+        self.setMinimumSize(520, 620)
+        self.resize(580, 780)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.addWidget(h2("معاينة المنشور — مثل ما يطلع بالقناة"))
+        head.addStretch(1)
+        st, tone = STATUS_AR.get(row.get("status", ""), ("—", "muted"))
+        head.addWidget(Chip(st, tone), 0, Qt.AlignTop)
+        lay.addLayout(head)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        il.setContentsMargins(0, 0, 6, 0)
+        il.setSpacing(0)
+        post = QFrame()
+        post.setProperty("role", "soft")
+        pl = QVBoxLayout(post)
+        pl.setContentsMargins(10, 10, 10, 12)
+        pl.setSpacing(8)
+        path = row.get("media_path") or ""
+        pm = QPixmap(path) if path else QPixmap()
+        if not pm.isNull():
+            img = QLabel()
+            img.setAlignment(Qt.AlignCenter)
+            img.setPixmap(pm.scaled(460, 360, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            pl.addWidget(img)
+        else:
+            pl.addWidget(muted("هذا المنشور بلا صورة."))
+        txt = QLabel(row.get("text_final") or "بلا نص")
+        txt.setWordWrap(True)
+        txt.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        txt.setStyleSheet("font-size:14px;")
+        pl.addWidget(txt)
+        il.addWidget(post)
+        il.addStretch(1)
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+
+        foot = QHBoxLayout()
+        note = _when(row.get("arrived_at", "")) + "  ·  " + (row.get("source_label") or "")
+        foot.addWidget(muted(note), 1)
+        close = button("سكّر", "primary")
+        close.clicked.connect(self.accept)
+        foot.addWidget(close)
+        lay.addLayout(foot)
+
+
 class MainWindow(QWidget):
     def __init__(self, settings: Settings, store: Store, worker, handoff_error: str = ""):
         super().__init__()
@@ -386,8 +446,11 @@ class MainWindow(QWidget):
         self.btn_orig = button("شوف النص الأصلي", "ghost")
         acts = QHBoxLayout()
         self.btn_send = button("أرسل المنشور", "primary")
+        self.btn_preview = button("معاينة", "ghost")
+        self.btn_preview.setToolTip("يفتح المنشور بحجمه الكامل — الصورة والنص مثل ما راح يطلعون بالقناة")
         self.btn_ignore = button("تجاهل", "ghost")
         acts.addWidget(self.btn_send, 2)
+        acts.addWidget(self.btn_preview, 1)
         acts.addWidget(self.btn_ignore, 1)
         acts.addWidget(self.btn_orig, 1)
         cl.addLayout(acts)
@@ -442,6 +505,7 @@ class MainWindow(QWidget):
         self.btn_send.clicked.connect(self._send_current)
         self.btn_ignore.clicked.connect(self._ignore_current)
         self.btn_orig.clicked.connect(self._toggle_orig)
+        self.btn_preview.clicked.connect(self._preview_current)
         self.btn_dest_me.clicked.connect(lambda: self._set_dest(True))
         self.btn_dest_ch.clicked.connect(lambda: self._set_dest(False))
         self.btn_open_recent.clicked.connect(lambda: self._set_page(1))
@@ -611,10 +675,24 @@ class MainWindow(QWidget):
         self._update_due()
         self.btn_send.setEnabled(row.get("status") != SENT)
 
+    def _preview_current(self) -> None:
+        """يفتح المنشور الحالي بحجمه الكامل."""
+        row = self._current_row()
+        if not row:
+            return
+        self._save_pending_edit()
+        row = self._current_row()
+        if row:
+            PreviewDialog(row, self).exec()
+
     def _update_due(self) -> None:
         row = self._current_row() or {}
+        reason = (row.get("wait_reason") or "").strip()
         text = _due_text(row.get("due_at"))
-        if text:
+        if reason:
+            self.lbl_due.setText("⏳ " + reason)
+            self.lbl_due.show()
+        elif text:
             self.lbl_due.setText(text)
             self.lbl_due.show()
         else:
@@ -721,10 +799,22 @@ class MainWindow(QWidget):
         elif not self.lst.count():
             self._current_key = None
             self.chip_status.setText("—")
-            self.lbl_meta.setText("ماكو منشورات بالانتظار")
+            self.lbl_meta.setText(self._empty_note())
             self.txt_final.setPlainText("")
             self.img.setPixmap(QPixmap())
             self.img.setText("—")
+
+    def _empty_note(self) -> str:
+        """ليش الطابور فاضي — حتى ما يظن إنها خربانة."""
+        last = self.store.items(limit=1)
+        if not last:
+            return ("ماكو منشورات بالانتظار — وما وصل أي منشور بعد. أول ما يوصل منشور من "
+                    "مرمزان راح يظهر هنا بالصورة والنص.")
+        when = _when(last[0].get("arrived_at", ""))
+        if self.store.stats().get(SENT):
+            return ("ماكو منشورات بالانتظار — آخر منشور وصل %s واننشر لحاله. تلگى كل "
+                    "المنشورات بصفحة «السجل»، وكل واحد بيه زر «معاينة»." % when)
+        return "ماكو منشورات بالانتظار — آخر منشور وصل %s." % when
 
     def _clear_history(self) -> None:
         lay = self.history_area._lay  # type: ignore[attr-defined]
@@ -782,6 +872,9 @@ class MainWindow(QWidget):
             lay.addWidget(err)
         rowb = QHBoxLayout()
         rowb.addStretch(1)
+        pv = button("معاينة", "ghost")
+        pv.clicked.connect(lambda _=0, r=row: PreviewDialog(r, self).exec())
+        rowb.addWidget(pv)
         b = button("التفاصيل", "ghost")
         b.clicked.connect(lambda _=0, r=row: ItemDialog(r, self).exec())
         rowb.addWidget(b)

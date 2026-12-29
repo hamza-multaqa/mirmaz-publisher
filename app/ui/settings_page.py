@@ -172,6 +172,20 @@ class SettingsPage(QWidget):
         self._rebuild_sources()
         root.addWidget(c4)
 
+        # -- حد النشر لكل مصدر
+        c8 = card(shadow=False)
+        self.limit_lay = QVBoxLayout(c8)
+        self.limit_lay.setContentsMargins(16, 14, 16, 14)
+        self.limit_lay.setSpacing(8)
+        self.limit_lay.addWidget(h2("حد النشر لكل مصدر"))
+        self.limit_lay.addWidget(muted(
+            "كم منشور ينشر من هذا الحساب باليوم أو بالشهر. اللي يزيد عن الحد ينتظر دوره "
+            "ولا ينرمى — وبطاقته تكتب سبب الانتظار. ٠ = بلا حد."
+        ))
+        root.addWidget(c8)
+        self.limit_widgets = {}
+        self._rebuild_limits()
+
         # -- الشبكة / البروكسي
         c7 = card(shadow=False)
         v7 = QVBoxLayout(c7)
@@ -276,6 +290,25 @@ class SettingsPage(QWidget):
             "٠ = ينشر فوراً (نفس قبل). خليها ١٠ مثلاً حتى تلحق تشوف المنشور، تعدّله أو تلغيه، "
             "وبعدها ينشر لحاله. التأخير يشتغل بس والنشر التلقائي مفعّل."
         ))
+        r4 = QHBoxLayout()
+        t4 = muted("الفترة بين المنشورات (دقايق) — كل منشور ينتظر دوره، ما ينزلون ورا بعض")
+        t4.setWordWrap(True)
+        r4.addWidget(t4, 1)
+        self.spin_interval = QSpinBox()
+        self.spin_interval.setRange(0, 1440)
+        self.spin_interval.setSingleStep(15)
+        self.spin_interval.setValue(int(self.settings.interval_minutes()))
+        self.spin_interval.setAlignment(Qt.AlignCenter)
+        self.spin_interval.setFixedWidth(130)
+        self.spin_interval.valueChanged.connect(self._sync_interval_hint)
+        r4.addWidget(self.spin_interval, 0, Qt.AlignTop)
+        v5.addLayout(r4)
+        self.lbl_interval = muted("")
+        v5.addWidget(self.lbl_interval)
+        v5.addWidget(muted(
+            "١٢٠ = منشور كل ساعتين (الافتراضي). العدّ يكمّل بعد ما تسكّر البرنامج، وما ينشر "
+            "منشور قبل ما يخلص دوره وقبل ما يخلص «تأخير النشر». ٠ = بلا فاصل."
+        ))
         r2 = QHBoxLayout()
         t2 = muted("تشغيل التطبيق مع الويندوز")
         t2.setWordWrap(True)
@@ -310,6 +343,7 @@ class SettingsPage(QWidget):
         root.addLayout(foot)
         root.addStretch(1)
         self._sync_proxy_fields()
+        self._sync_interval_hint()
         self._rebuild_seen()
 
     # ------------------------------------------------------------------
@@ -372,6 +406,64 @@ class SettingsPage(QWidget):
         self.settings.sources.append(Source(key=key))
         self.in_new_source.clear()
         self._rebuild_sources()
+        self._rebuild_limits()
+
+    def _sync_interval_hint(self, *_a) -> None:
+        """يوضّح الفاصل بالساعات إذا كان أكبر من ٦٠ دقيقة."""
+        m = int(self.spin_interval.value())
+        if not m:
+            self.lbl_interval.setText("بلا فاصل — المنشورات تنزل ورا بعض.")
+            return
+        if m < 60:
+            self.lbl_interval.setText("يعني منشور كل %d دقيقة." % m)
+            return
+        h, rest = divmod(m, 60)
+        if not rest:
+            self.lbl_interval.setText("يعني منشور كل %d ساعة." % h)
+        else:
+            self.lbl_interval.setText("يعني منشور كل %d ساعة و%d دقيقة." % (h, rest))
+
+    def _rebuild_limits(self) -> None:
+        """صف لكل مصدر: الحد + المدة (يوم/شهر)."""
+        lay = getattr(self, "limit_lay", None)
+        if lay is None:
+            return
+        while lay.count() > 2:
+            item = lay.takeAt(2)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        self.limit_widgets = {}
+        if not self.settings.sources:
+            lay.addWidget(muted("ماكو مصادر بعد — أضف مصدر من فوق."))
+            return
+        for src in list(self.settings.sources):
+            row = QWidget()
+            row.setProperty("role", "row")
+            row.setStyleSheet("background: transparent;")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(8)
+            name = QLabel("@" + src.key.lstrip("@"))
+            name.setStyleSheet("font-weight:bold; background: transparent;")
+            name.setAlignment(Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter)
+            rl.addWidget(name, 1)
+            spin = QSpinBox()
+            spin.setRange(0, 999)
+            spin.setValue(src.limit())
+            spin.setFixedWidth(90)
+            spin.setAlignment(Qt.AlignCenter)
+            spin.setToolTip("أقصى عدد منشورات — ٠ يعني بلا حد")
+            rl.addWidget(spin, 0)
+            cmb = QComboBox()
+            cmb.addItem("باليوم", "day")
+            cmb.addItem("بالشهر", "month")
+            cmb.setCurrentIndex(max(0, cmb.findData(src.period())))
+            cmb.setFixedWidth(110)
+            rl.addWidget(cmb, 0)
+            lay.addWidget(row)
+            self.limit_widgets[src.key] = (spin, cmb)
 
     # -- البروكسي ---------------------------------------------------------
     def _sync_proxy_fields(self) -> None:
@@ -449,6 +541,7 @@ class SettingsPage(QWidget):
             self.settings.sources.append(Source(key=k, label=name))
             self.settings.save()
         self._rebuild_sources()
+        self._rebuild_limits()
         self._rebuild_seen()
         self.on_saved()
 
@@ -462,6 +555,7 @@ class SettingsPage(QWidget):
             return
         self.settings.sources = [s for s in self.settings.sources if s is not src]
         self._rebuild_sources()
+        self._rebuild_limits()
 
     # ------------------------------------------------------------------
     def set_check(self, result: dict) -> None:
@@ -499,6 +593,12 @@ class SettingsPage(QWidget):
         s.proxy_pass = self.in_proxy_pass.text()
         s.auto_publish = self.sw_auto.isChecked()
         s.publish_delay = int(self.spin_delay.value())
+        s.publish_interval = int(self.spin_interval.value())
+        for key, (spin, cmb) in getattr(self, "limit_widgets", {}).items():
+            for src in s.sources:
+                if src.key == key:
+                    src.limit_count = int(spin.value())
+                    src.limit_period = cmb.currentData() or "day"
         s.autostart = self.sw_start.isChecked()
         if not s.sources:
             s.sources = [Source(key=DEFAULT_SOURCE)]

@@ -62,6 +62,7 @@ _NEW_COLUMNS = (
     ("block_used", "TEXT"),
     ("needs_review", "INTEGER DEFAULT 0"),
     ("due_at", "INTEGER"),
+    ("wait_reason", "TEXT"),
 )
 
 
@@ -246,6 +247,40 @@ class Store:
 
     def clear_due(self, key: str) -> None:
         self._exec("UPDATE items SET due_at = NULL WHERE key = ?", (key,))
+
+    def set_wait_reason(self, key: str, text: str) -> None:
+        """سبب الانتظار اللي ينعرض على البطاقة (فاضي = ينشر بوقته)."""
+        self._exec("UPDATE items SET wait_reason = ? WHERE key = ?", (text or "", key))
+
+    def schedulable(self, limit: int = 100) -> List[Dict]:
+        """منشورات مؤهّلة للنشر التلقائي، من الأقدم للأحدث."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM items WHERE status = ? AND needs_review = 0 AND auto = 1"
+                " ORDER BY arrived_at, rowid LIMIT ?",
+                (HELD, int(limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def last_publish_ts(self) -> int:
+        """وقت آخر منشور اننشر فعلاً (epoch). صفر = ماكو شي منشور."""
+        row = self._one(
+            "SELECT MAX(posted_at) AS t FROM items WHERE status = ?", (SENT,)
+        )
+        raw = (row or {}).get("t") or ""
+        try:
+            return int(datetime.strptime(str(raw), "%Y-%m-%d %H:%M:%S").timestamp())
+        except Exception:
+            return 0
+
+    def count_published(self, source_key: str, since: str) -> int:
+        """كم منشور اننشر من هذا المصدر من وقت `since` (نص بنفس صيغة posted_at)."""
+        row = self._one(
+            "SELECT COUNT(*) AS c FROM items WHERE status = ? AND source_key = ?"
+            " AND posted_at IS NOT NULL AND posted_at >= ?",
+            (SENT, source_key or "", since),
+        )
+        return int(row["c"]) if row else 0
 
     def due(self, now_ts: int) -> List[Dict]:
         """المنشورات اللي خلص وقت تأخيرها وبعدها بالانتظار."""

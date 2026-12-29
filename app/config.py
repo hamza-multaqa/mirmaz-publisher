@@ -34,9 +34,28 @@ class Source:
     # فاضي = البلوك الافتراضي، وappend_block=False يعني لا تضيف شي.
     block: str = ""
     append_block: bool = True
+    # حد النشر لهذا المصدر: كم منشور ينشر بالمدة المحددة (0 = بلا حد)
+    limit_count: int = 0
+    limit_period: str = "day"     # day = باليوم، month = بالشهر
 
     def display(self) -> str:
         return self.label or self.key.lstrip("@")
+
+    def limit(self) -> int:
+        try:
+            return max(0, min(int(self.limit_count or 0), 999))
+        except Exception:
+            return 0
+
+    def period(self) -> str:
+        return "month" if str(self.limit_period) == "month" else "day"
+
+    def limit_label(self) -> str:
+        """نص قصير للعرض: «٢ باليوم» أو فاضي إذا بلا حد."""
+        n = self.limit()
+        if not n:
+            return ""
+        return "%d بال%s" % (n, "يوم" if self.period() == "day" else "شهر")
 
 
 _SOURCE_FIELDS = {f.name for f in dataclasses.fields(Source)}
@@ -75,6 +94,7 @@ class Settings:
 
     auto_publish: bool = False
     publish_delay: int = 0          # دقايق الانتظار قبل النشر التلقائي (0 = فوراً)
+    publish_interval: int = 120     # دقايق الفاصل بين منشور ومنشور (0 = بلا فاصل)
     autostart: bool = False
 
     setup_done: bool = False
@@ -134,6 +154,14 @@ class Settings:
             v = int(self.publish_delay or 0)
         except Exception:
             v = 0
+        return max(0, min(v, 1440))
+
+    def interval_minutes(self) -> int:
+        """الفاصل بين المنشورات بالدقايق. الافتراضي ١٢٠ (كل ساعتين)، 0 = بلا فاصل."""
+        try:
+            v = int(self.publish_interval if self.publish_interval is not None else 120)
+        except Exception:
+            v = 120
         return max(0, min(v, 1440))
 
     def has_bot(self) -> bool:
