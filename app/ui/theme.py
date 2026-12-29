@@ -7,31 +7,32 @@ from PySide6.QtWidgets import QApplication
 
 from ..paths import fonts_dir
 
-# لوحة النماذج المعتمدة: أساس دافي غامق، العنابي للتأكيد بس، ذهبي للتحذير
+# لوحة النماذج المعتمدة: أساس عنابي غامق (مو أسود)، العنابي للتأكيد، ذهبي للتحذير
 BRAND = "#801435"        # العنابي الأساسي
 BRAND_DEEP = "#4A0620"   # العنابي الغامق
 HOT = "#A91E48"          # العنابي الحار (hover)
 GOLD = "#D9B478"         # الذهبي
 
 C = {
-    "bg": "#100E0E",
-    "bg_glow": "#2A1219",
-    "rail": "#131011",
-    "panel": "#1B1718",
-    "panel_top": "#1E1A1B",
-    "inset": "#151213",
-    "edge": "#2B2426",
-    "edge_soft": "#221D1F",
-    "text": "#F4EDEF",
-    "muted": "#C9BCC0",
+    "bg": "#1A0C11",          # خلفية النافذة: عنابي غامق
+    "bg_glow": "#3E1622",     # وهج عنابي بأعلى اليمين
+    "rail": "#1E0F15",        # الشريط الجانبي
+    "rail_top": "#26131B",
+    "panel": "#261519",       # البطاقات
+    "panel_top": "#2E1A21",
+    "inset": "#1A0F13",       # الحقول والقوائم
+    "edge": "#482C39",
+    "edge_soft": "#331E27",
+    "text": "#F6EEF1",
+    "muted": "#CFBAC1",
     "accent": GOLD,
     "brand": BRAND,
     "brand_deep": BRAND_DEEP,
     "hot": HOT,
-    "hover": "#251F21",
-    "soft": "#191516",
-    "ok": "#4EA87A",
-    "err": "#E5645A",
+    "hover": "#311C25",
+    "soft": "#251520",
+    "ok": "#5DB98A",
+    "err": "#EE6E63",
     "warn": GOLD,
 }
 
@@ -95,8 +96,8 @@ def paint_glow(widget) -> None:
     g = QRadialGradient(r.width() * 0.16, -r.height() * 0.04,
                         max(r.width(), r.height()) * 1.05)
     g.setColorAt(0.0, QColor(C["bg_glow"]))
-    g.setColorAt(0.40, QColor("#170F11"))
-    g.setColorAt(1.0, QColor("#0C0A0A"))
+    g.setColorAt(0.42, QColor("#24111A"))
+    g.setColorAt(1.0, QColor("#160A0F"))
     p.fillRect(r, QBrush(g))
 
 
@@ -144,7 +145,7 @@ QPushButton:disabled { color: #7C6A6C; border-color: #2A2325; background: %(soft
 
 QPushButton[role="primary"] {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 %(hot)s, stop:1 %(brand)s);
+                                stop:0 #B3214D, stop:1 %(brand)s);
     border: 1px solid %(hot)s;
     color: #FFFFFF;
     font-weight: bold;
@@ -162,7 +163,7 @@ QPushButton[role="ghost"] {
     color: %(muted)s;
     font-weight: normal;
 }
-QPushButton[role="ghost"]:hover { background: %(hover)s; color: %(text)s; }
+QPushButton[role="ghost"]:hover { background: %(hover)s; border-color: %(edge)s; color: %(text)s; }
 
 QPushButton[role="danger"] { color: %(err)s; border-color: #5A2A26; background: #24100E; }
 
@@ -212,7 +213,8 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 /* ---------- الشريط الجانبي واللوحة ---------- */
 QFrame[role="rail"] {
-    background: %(rail)s;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 %(rail_top)s, stop:1 %(rail)s);
     border: 1px solid %(edge_soft)s;
     border-radius: 18px;
 }
@@ -282,5 +284,5 @@ def qss() -> str:
         "accent": C["accent"], "brand": C["brand"], "brand_deep": C["brand_deep"],
         "hot": C["hot"], "hover": C["hover"], "soft": C["soft"], "err": C["err"],
         "fhead": fam("head"), "ftext": fam("text"), "fnum": fam("num"),
-        "rail": C["rail"],
+        "rail": C["rail"], "rail_top": C["rail_top"],
     }
