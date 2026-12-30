@@ -1,0 +1,61 @@
+# -*- coding: utf-8 -*-
+"""اختبارات «ليش المنشور واقف»: كل منشور منتظر لازم يشرح سبب انتظاره."""
+import os
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.config import Settings  # noqa: E402
+from app.queue_reason import (BACKLOG, BLANK, NO_PHOTO, OFF, REVIEW,  # noqa: E402
+                              why_waiting)
+
+
+def row(**kw):
+    base = {"status": "held", "auto": 1, "needs_review": 0, "file_id": "big",
+            "wait_reason": "", "due_at": None, "text_final": "منشور جاهز"}
+    base.update(kw)
+    return base
+
+
+class WhyWaitingTest(unittest.TestCase):
+    def setUp(self):
+        self.s = Settings()
+        self.s.auto_publish = True
+
+    def test_auto_off_says_so(self):
+        self.s.auto_publish = False
+        self.assertEqual(why_waiting(row(), self.s), OFF)
+
+    def test_blank_template_says_so(self):
+        r = row(needs_review=1, text_final="منشور\n\nتلگرام :\nواتساب :")
+        self.assertEqual(why_waiting(r, self.s), BLANK)
+
+    def test_review_without_blank(self):
+        r = row(needs_review=1, text_final="منشور فيه تلغرام بلا نقطتين")
+        self.assertEqual(why_waiting(r, self.s), REVIEW)
+
+    def test_no_photo_says_so(self):
+        self.assertEqual(why_waiting(row(file_id=""), self.s), NO_PHOTO)
+
+    def test_backlog_says_so(self):
+        self.assertEqual(why_waiting(row(auto=0), self.s), BACKLOG)
+
+    def test_source_cap_reason_is_shown(self):
+        r = row(wait_reason="وصل حد المصدر (٢ باليوم) — ينشر بكرة")
+        self.assertEqual(why_waiting(r, self.s), r["wait_reason"])
+
+    def test_ready_post_has_no_reason(self):
+        self.assertEqual(why_waiting(row(), self.s), "")
+
+    def test_sent_and_ignored_are_quiet(self):
+        self.assertEqual(why_waiting(row(status="sent"), self.s), "")
+        self.assertEqual(why_waiting(row(status="ignored"), self.s), "")
+
+    def test_empty_row(self):
+        self.assertEqual(why_waiting({}, self.s), "")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

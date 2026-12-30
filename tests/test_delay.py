@@ -103,7 +103,7 @@ class DelayTest(Base):
         self.settings.auto_publish = True
         self.settings.publish_delay = 5
         self.settings.sources[0].append_block = False
-        self.push(self.message(mid=32, text="كلام بلا أي بلوك تعريف"), uid=32)
+        self.push(self.message(mid=32, text="كلام بلا أي بلوك تعريف\nتلغرام"), uid=32)
         row = self.store.items()[0]
         self.assertEqual(row["status"], HELD)
         self.assertIsNone(row["due_at"])

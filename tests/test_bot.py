@@ -3,6 +3,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -95,12 +96,12 @@ class Base(unittest.TestCase):
 
     # -- مساعدات ---------------------------------------------------------
     def message(self, mid=1, chat_id=555, username="Mirmaz_Commercial",
-                text=SRC_TEXT, photo=True):
+                text=SRC_TEXT, photo=True, date=1766400000):
         m = {
             "message_id": mid,
             "chat": {"id": chat_id, "type": "private",
                      "username": username, "first_name": "مرمزان"},
-            "date": 1766400000,
+            "date": int(date),
             "caption": text,
             "caption_entities": [{"type": "bold", "offset": 0, "length": 9}],
         }
@@ -161,13 +162,22 @@ class ReadingTest(Base):
 
 
 class CatchUpTest(Base):
-    def test_catchup_never_auto_publishes(self):
+    def test_old_catchup_never_auto_publishes(self):
+        """منشور قديم (أسبوع مثلاً) ما ينشر لحاله أول ما يفتح البرنامج."""
         self.settings.auto_publish = True
-        self.push(self.message(), uid=11, catchup=True)
+        self.push(self.message(), uid=11, catchup=True)     # تاريخه قديم
         row = self.store.items()[0]
         self.assertEqual(row["status"], HELD)
         self.assertEqual(int(row["auto"] or 0), 0)
         self.assertEqual(self.api.sent, [])
+
+    def test_fresh_catchup_auto_publishes(self):
+        """منشور وصل والتطبيق مسكّر قبل ساعة: ينشر لحاله (آخر ٢٤ ساعة)."""
+        self.settings.auto_publish = True
+        self.push(self.message(date=int(time.time()) - 3600), uid=14, catchup=True)
+        row = self.store.items()[0]
+        self.assertEqual(row["status"], SENT)
+        self.assertEqual(len(self.api.sent), 1)
 
     def test_live_message_auto_publishes_when_enabled(self):
         self.settings.auto_publish = True
@@ -181,6 +191,54 @@ class CatchUpTest(Base):
     def test_live_message_waits_when_auto_off(self):
         self.push(self.message(), uid=13)
         self.assertEqual(self.store.items()[0]["status"], HELD)
+        self.assertEqual(self.api.sent, [])
+
+
+class BacklogProofTest(Base):
+    """الدليل: منشور يوصل والتطبيق مسكّر، وبعدها يفتح التطبيق → ينشر بلا أي ضغطة."""
+
+    def test_post_that_arrived_while_app_was_closed_publishes_on_open(self):
+        self.settings.auto_publish = True
+        arrived = int(time.time()) - 2 * 3600          # وصل قبل ساعتين والتطبيق مسكّر
+        self.api.updates = [{
+            "update_id": 41,
+            "business_message": self.message(mid=41, date=arrived),
+        }]
+        # «فتح التطبيق»: نفس مسار الإقلاع (جلب اللي وصل وانت مسكّر ← الطابور ← نشر)
+        self.assertTrue(self.w._startup())
+        rows = self.store.items()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], SENT)
+        self.assertEqual(len(self.api.sent), 1)
+        self.assertIn("@mlq_tb", self.api.sent[0]["text"])
+
+    def test_stale_backlog_is_rearmed_only_inside_window(self):
+        self.settings.auto_publish = False
+        self.push(self.message(mid=51, date=int(time.time()) - 3600), uid=51, catchup=True)
+        self.push(self.message(mid=52, date=int(time.time()) - 30 * 3600), uid=52, catchup=True)
+        self.assertEqual(self.store.items()[0]["status"], HELD)
+        self.assertEqual(self.w.rearm_backlog(), 1)      # الطازج بس
+        autos = {r["msg_id"]: int(r["auto"] or 0) for r in self.store.items()}
+        self.assertEqual(autos[51], 1)
+        self.assertEqual(autos[52], 0)
+
+    def test_untouched_post_publishes_without_review(self):
+        """منشور عنده بلوكه وما بيه شي ينعبّى: ينشر مثل ما هو (ما يوقف للنظر)."""
+        self.settings.auto_publish = True
+        text = "كورس جديد 🔥\n\nاحجز مقعدك الآن عبر مكتبة :\n\nشكراً"
+        self.push(self.message(mid=61, text=text, date=int(time.time())), uid=61)
+        row = self.store.items()[0]
+        self.assertEqual(int(row["needs_review"] or 0), 0)
+        self.assertEqual(row["status"], SENT)
+
+    def test_blank_template_blocks_manual_publish(self):
+        """سطر بلوك فاضي = ما ينشر، ويتوقف بجملة تشرح السبب."""
+        key = "999:1"
+        self.store.add(key, 999, 1, "نص", "منشور\n\nتلگرام :\nواتساب :", status=HELD)
+        self.w._publish(key, manual=True)
+        row = self.store.get(key)
+        self.assertEqual(row["status"], HELD)
+        self.assertIn("بلوك التعريف فاضي", row["error"] or "")
         self.assertEqual(self.api.sent, [])
 
 
@@ -276,7 +334,7 @@ class UnrecognisedTest(Base):
     def test_unrecognised_post_never_auto_publishes(self):
         self.settings.auto_publish = True
         self.settings.sources[0].append_block = False
-        self.push(self.message(mid=71, text="كلام عادي بلا فراغات"), uid=71)
+        self.push(self.message(mid=71, text="كلام عادي\nتواصل على تلغرام"), uid=71)
         row = self.store.items()[0]
         self.assertEqual(row["status"], HELD)
         self.assertEqual(int(row["needs_review"] or 0), 1)
@@ -284,7 +342,7 @@ class UnrecognisedTest(Base):
 
     def test_unrecognised_post_flagged_in_signal(self):
         self.settings.sources[0].append_block = False
-        self.push(self.message(mid=72, text="كلام عادي"), uid=72)
+        self.push(self.message(mid=72, text="كلام عادي\nتلغرام"), uid=72)
         self.assertTrue(self.items[-1]["needs_review"])
 
     def test_recognised_post_is_not_flagged(self):

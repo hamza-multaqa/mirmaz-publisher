@@ -292,6 +292,16 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def rearm_pending(self, since: str) -> int:
+        """منشورات وصلت والتطبيق مسكّر: نرجّعها للنشر التلقائي إذا عمرها داخل المدة."""
+        cur = self._exec(
+            "UPDATE items SET auto = 1 WHERE status = ? AND COALESCE(auto, 0) = 0"
+            " AND COALESCE(needs_review, 0) = 0 AND arrived_at >= ?"
+            " AND file_id IS NOT NULL AND file_id <> ''",
+            (HELD, since),
+        )
+        return cur.rowcount or 0
+
     def pending_for_rebuild(self, limit: int = 500) -> List[Dict]:
         """منشورات لسه بالانتظار، نصّها انبنى بنسخة قديمة، وما عدّلها هو بيده."""
         with self._lock:

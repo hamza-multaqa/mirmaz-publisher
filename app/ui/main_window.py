@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QListWidget
 from .. import update
 from ..config import Settings
 from ..paths import APP_TITLE, APP_VERSION, assets_dir
+from ..queue_reason import why_waiting
 from ..store import FAILED, HELD, IGNORED, SENT, UNKNOWN, Store
 from ..update_thread import UpdateThread
 from .checklist import ChecklistDialog
@@ -712,8 +713,9 @@ class MainWindow(QWidget):
             PreviewDialog(row, self).exec()
 
     def _update_due(self) -> None:
+        """سبب انتظار المنشور على بطاقته: البرنامج يشرح نفسه بلا ما يفتح لوق."""
         row = self._current_row() or {}
-        reason = (row.get("wait_reason") or "").strip()
+        reason = why_waiting(row, self.settings)
         text = _due_text(row.get("due_at"))
         if reason:
             self.lbl_due.setText("⏳ " + reason)

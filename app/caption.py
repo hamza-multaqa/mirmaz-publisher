@@ -259,6 +259,18 @@ def strip_trailing_block(text: str, block: str) -> str:
     return text
 
 
+_RE_CONTACT_HINT = re.compile(
+    r"ت[ي]?ل[ي]?\s*(?:ك|غ|ج|ق)?رام|(?:واتس|وتس)\s*[اآ]?ب(?:\s*اب)?"
+    r"|telegram|whats\s*app|t\.me/|@[A-Za-z0-9_]{3,}",
+    re.IGNORECASE,
+)
+
+
+def has_contact_hint(text: str) -> bool:
+    """النص بيه أثر معلومات تواصل (تلگرام/واتساب/معرّف) — يعني لازم نتحقق منه."""
+    return bool(_RE_CONTACT_HINT.search(text or ""))
+
+
 def empty_template_lines(text: str) -> List[str]:
     """سطور «تلگرام :» أو «واتساب :» اللي بقيت فاضية بعد التعبئة.
 

@@ -85,7 +85,7 @@ class IntervalTest(Base):
     def test_interval_does_not_touch_unrecognised_post(self):
         self.settings.publish_interval = 0
         self.settings.sources[0].append_block = False
-        self.push(self.message(mid=5, text="كلام بلا بلوك"), uid=5)
+        self.push(self.message(mid=5, text="كلام بلا بلوك\nواتساب"), uid=5)
         row = self.store.items()[0]
         self.assertEqual(row["status"], HELD)
         self.assertIsNone(row["due_at"])

@@ -19,7 +19,8 @@ from PySide6.QtCore import QThread, Signal
 from .bot_api import (ALLOWED_UPDATES, BotAPI, BotAPIError, NetworkError, ar_error)
 from . import proxy as proxymod
 from .netcheck import KIND_TEXT, explain, probe
-from .caption import compose_ex, empty_template_lines, rebase_entities
+from .caption import (compose_ex, empty_template_lines, has_contact_hint,
+                      rebase_entities)
 from .config import Settings, Source
 from .paths import app_data_dir
 from .store import FAILED, HELD, IGNORED, SENT, Store
@@ -29,6 +30,9 @@ log = logging.getLogger("mirmaz.bot")
 CAPTION_LIMIT = 1024          # حد تليكرام لكابشن الصورة
 POLL_TIMEOUT = 5              # ثواني الانتظار بكل long poll
 CATCHUP_ROUNDS = 10           # جولات الجلب عند الفتح
+# منشور وصل والتطبيق مسكّر: ينشر تلقائي إذا عمره أقل من هذا. الأقدم ينتظر ضغطة،
+# حتى ما ينزل منشور قديم (أسبوع مثلاً) لحاله أول ما يفتح البرنامج.
+CATCHUP_MAX_AGE = 24 * 3600
 
 
 def _when(ts: Optional[int]) -> str:
@@ -153,6 +157,7 @@ class BotWorker(QThread):
         self._ready = True
         self.sig_state.emit("online", "متصل — ناطر منشورات مرمزان.")
         self._catch_up()
+        self.rearm_backlog()
         self._publish_due()
         return True
 
@@ -281,17 +286,27 @@ class BotWorker(QThread):
         handle, phone = self.settings.contact_for(src)
         final, how, block_used = compose_ex(text, handle, phone, src.block, src.append_block)
         ents = msg.get("caption_entities") or msg.get("entities") or []
-        # منشور ما انعرف (ماكو فراغات والبلوك مطفي/فاضي): ما ينشر تلقائياً أبداً، ينتظر تدقيقه
-        needs_review = how == "untouched"
-        if needs_review:
-            log.warning("منشور ما انعرف نصه (%s) — ناطي تدقيق", key)
-        # بلوك فاضي (سطر «تلگرام :» بلا معرّف): ما ينشر لحاله أبداً
+        # بلوك فاضي (سطر «تلگرام :» بلا معرّف): يتوقف للنظر
         blank = empty_template_lines(final)
+        needs_review = bool(blank)
         if blank:
-            needs_review = True
             log.warning("بلوك التعريف فاضي (%s): %s", key, " | ".join(blank))
-        auto = ((not catchup) and bool(self.settings.auto_publish) and bool(photo_id)
-                and not needs_review)
+        elif how == "untouched":
+            if has_contact_hint(final):
+                # بيه أثر معلومات تواصل وما عرفنا نعبّيه — الأمان أولاً: تدقيق
+                needs_review = True
+                log.warning("منشور بيه معلومات تواصل ما انعرفت (%s) — ناطي تدقيق", key)
+            else:
+                # ماكو شي ينعبّى وماكو شي ينضاف: المنشور جاهز مثل ما هو
+                log.info("منشور بلا حاجة لتعبئة (%s) — ينشر مثل ما وصل", key)
+        # منشور وصل والتطبيق مسكّر: ينشر تلقائي إذا لسه طازج (آخر ٢٤ ساعة)
+        stamp = int(msg.get("date") or 0)
+        age = (int(time.time()) - stamp) if stamp else None
+        fresh_backlog = bool(catchup) and age is not None and 0 <= age <= CATCHUP_MAX_AGE
+        auto = ((not catchup or fresh_backlog) and bool(self.settings.auto_publish)
+                and bool(photo_id) and not needs_review)
+        if catchup and fresh_backlog:
+            log.info("منشور من الجلب عمره %d دقيقة — مؤهّل للنشر التلقائي", age // 60)
         # التأخير = حد أدنى قبل النشر. الفاصل بين المنشورات وحد المصدر يتحدّدون
         # بالطابور (_plan_queue) لأنهم يعتمدون على اللي اننشر قبله.
         delay = self.settings.delay_minutes() if auto else 0
@@ -535,8 +550,7 @@ class BotWorker(QThread):
                 continue
             blank = empty_template_lines(final)
             self.store.replace_from_source(
-                key, original, final, block_used,
-                needs_review=(how == "untouched") or bool(blank),
+                key, original, final, block_used, needs_review=bool(blank),
             )
             self.store.set_composed(key, how == "append")
             self.store.set_status(key, HELD, error=None)
@@ -545,6 +559,22 @@ class BotWorker(QThread):
         if fixed:
             log.info("انعاد بناء بلوك التعريف لـ%d منشور منتظر", fixed)
         return fixed
+
+    def rearm_backlog(self) -> int:
+        """منشورات وصلت والتطبيق مسكّر (auto=0) — نرجّعها للطابور إذا لسه طازجة.
+
+        كان المنشور اللي يوصل بالجلب يبقى ميت بالطابور إلى أن ينضغط «أرسل» بيد.
+        صار ينشر تلقائي إذا عمره أقل من CATCHUP_MAX_AGE، ويبقى محترم للفاصل وحد المصدر.
+        """
+        cutoff = _when(int(time.time()) - CATCHUP_MAX_AGE)
+        try:
+            n = self.store.rearm_pending(cutoff)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("إرجاع منشورات الجلب للطابور: %s", exc)
+            return 0
+        if n:
+            log.info("انرجّع %d منشور من الجلب للطابور التلقائي", n)
+        return n
 
     # ------------------------------------------------------------------
     # النشر
