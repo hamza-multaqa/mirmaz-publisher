@@ -222,6 +222,14 @@ def main() -> None:
             win.lst.setCurrentRow(i)
             break
     grab(win, "2c-incoming-limit.png")
+    # تحذير الوجهة: النشر التلقائي شغّال بس «أرسل إليّ»
+    settings.send_to_me = True
+    win._apply_dest()
+    win.refresh()
+    grab(win, "2e-incoming-dest-warning.png")
+    settings.send_to_me = False
+    win._apply_dest()
+    win.refresh()
 
     # الطابور فاضي (حالة حمزة بالصورة): لازم يبيّن ليش فاضي، مو شاشة ميتة
     empty_store = Store(data_dir / "empty.db")

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QListWidget
 from .. import update
 from ..config import Settings
 from ..paths import APP_TITLE, APP_VERSION, assets_dir
-from ..queue_reason import summarize, why_waiting
+from ..queue_reason import destination_warning, summarize, why_waiting
 from ..store import FAILED, HELD, IGNORED, SENT, UNKNOWN, Store
 from ..update_thread import UpdateThread
 from .checklist import ChecklistDialog
@@ -420,6 +420,10 @@ class MainWindow(QWidget):
         self.btn_auto_on.clicked.connect(self._turn_auto_on)
         self.btn_auto_on.hide()
         why.addWidget(self.btn_auto_on, 0)
+        self.btn_to_channel = button("حوّلها للقناة", "primary")
+        self.btn_to_channel.clicked.connect(lambda: self._set_dest(False))
+        self.btn_to_channel.hide()
+        why.addWidget(self.btn_to_channel, 0)
         lay.addLayout(why)
 
         split = QSplitter(Qt.Horizontal)
@@ -674,6 +678,7 @@ class MainWindow(QWidget):
         self.settings.send_to_me = to_me
         self.settings.save()
         self._apply_dest()
+        self._update_why_banner(self.store.stats().get(HELD, 0))
 
     # ------------------------------------------------------------------
     # المنشورات
@@ -821,6 +826,15 @@ class MainWindow(QWidget):
 
     def _update_why_banner(self, held: int = 0) -> None:
         """جملة وحدة تحت عنوان الصفحة: ليش المنشورات واقفة."""
+        warn, warn_action = destination_warning(self.settings)
+        if warn:
+            # الوجهة «أرسل إليّ» أخطر من أي سبب ثاني: ما راح ينزل شي بالقناة
+            self.lbl_why_all.setText("⚠ " + warn)
+            self.lbl_why_all.show()
+            self.btn_auto_on.hide()
+            self.btn_to_channel.show()
+            return
+        self.btn_to_channel.hide()
         try:
             text, action = summarize(self.store.pending(), self.settings)
         except Exception:

@@ -56,3 +56,17 @@ def summarize(rows, settings) -> tuple:
     reason = max(counts.items(), key=lambda kv: kv[1])[0]
     head = ("%d منشورات منتظرة — السبب: %s" % (len(held), reason)) if len(held) > 1 else reason
     return head, ("auto_on" if reason == OFF else "")
+
+
+def destination_warning(settings) -> tuple:
+    """النشر التلقائي شغّال بس الوجهة «أرسل إليّ»؟ يعني ماكو شي ينزل بالقناة.
+
+    النشر اليدوي والتلقائي يمشون على نفس دالة الوجهة — فالفرق بينهم مو بالكود،
+    هو بمفتاح الوجهة. هذا السطر يخلّي السبب ظاهر بضغطة.
+    """
+    if not getattr(settings, "auto_publish", False):
+        return "", ""
+    if not getattr(settings, "send_to_me", False):
+        return "", ""
+    return ("النشر التلقائي شغّال بس الوجهة «أرسل إليّ» — يعني المنشور يوصللك أنت "
+            "وما ينزل بالقناة.", "to_channel")

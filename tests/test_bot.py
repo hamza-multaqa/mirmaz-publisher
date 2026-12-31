@@ -278,6 +278,51 @@ class IntervalOffTest(Base):
         self.assertEqual(len(self.api.sent), 1)
 
 
+class SchedulerDestinationTest(Base):
+    """النشر التلقائي لازم ينشر بنفس وجهة النشر اليدوي — مو لمكان ثاني.
+
+    الاثنين يمشون على نفس _publish و_destination، فالفحص هنا على **معرّف القناة**
+    نفسه، مو بس إن «انبعت شي».
+    """
+
+    def test_scheduler_publishes_to_the_channel_id(self):
+        self.settings.auto_publish = True
+        self.settings.send_to_me = False
+        self.settings.publish_interval = 0
+        self.push(self.message(mid=101), uid=101)
+        row = self.store.items()[0]
+        self.assertEqual(row["status"], SENT)
+        self.assertEqual(len(self.api.sent), 1)
+        self.assertEqual(self.api.sent[0]["chat"], "@m_almultaqa")
+        self.assertNotEqual(self.api.sent[0]["chat"], self.settings.user_chat_id)
+
+    def test_scheduler_uses_channel_after_restart_too(self):
+        self.settings.auto_publish = True
+        self.settings.send_to_me = False
+        self.settings.publish_interval = 0
+        self.api.updates = [{
+            "update_id": 102,
+            "business_message": self.message(mid=102, date=int(time.time()) - 600),
+        }]
+        self.assertTrue(self.w._startup())
+        self.assertEqual(len(self.api.sent), 1)
+        self.assertEqual(self.api.sent[0]["chat"], "@m_almultaqa")
+
+    def test_both_paths_share_one_destination_rule(self):
+        """إذا الوجهة «أرسل إليّ» الاثنين يوصلون له؛ وإذا القناة الاثنين للقناة."""
+        self.settings.auto_publish = True
+        self.settings.publish_interval = 0
+        self.settings.send_to_me = True
+        self.push(self.message(mid=103), uid=103)          # تلقائي
+        self.assertEqual(self.api.sent[-1]["chat"], self.settings.user_chat_id)
+        self.settings.send_to_me = False
+        self.push(self.message(mid=104), uid=104)          # تلقائي للقناة
+        self.assertEqual(self.api.sent[-1]["chat"], "@m_almultaqa")
+        key = self.store.items()[-1]["key"]
+        self.w._publish(key, manual=True)                  # يدوي لنفس الوجهة
+        self.assertEqual(self.api.sent[-1]["chat"], "@m_almultaqa")
+
+
 class PublishTest(Base):
     def _queued(self):
         self.push(self.message(mid=21), uid=21)

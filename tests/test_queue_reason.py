@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config import Settings  # noqa: E402
 from app.queue_reason import (BACKLOG, BLANK, NO_PHOTO, OFF, REVIEW,  # noqa: E402
-                              summarize, why_waiting)
+                              destination_warning, summarize, why_waiting)
 
 
 def row(**kw):
@@ -78,6 +78,28 @@ class SummarizeTest(unittest.TestCase):
     def test_nothing_waiting(self):
         self.assertEqual(summarize([], self.s), ("", ""))
         self.assertEqual(summarize([row(status="sent")], self.s), ("", ""))
+
+
+class DestinationWarningTest(unittest.TestCase):
+    def test_warns_when_auto_on_and_destination_is_me(self):
+        s = Settings()
+        s.auto_publish = True
+        s.send_to_me = True
+        text, action = destination_warning(s)
+        self.assertIn("أرسل إليّ", text)
+        self.assertEqual(action, "to_channel")
+
+    def test_quiet_when_destination_is_the_channel(self):
+        s = Settings()
+        s.auto_publish = True
+        s.send_to_me = False
+        self.assertEqual(destination_warning(s), ("", ""))
+
+    def test_quiet_when_auto_off(self):
+        s = Settings()
+        s.auto_publish = False
+        s.send_to_me = True
+        self.assertEqual(destination_warning(s), ("", ""))
 
 
 if __name__ == "__main__":
