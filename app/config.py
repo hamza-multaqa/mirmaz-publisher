@@ -21,7 +21,7 @@ DEFAULT_CHANNEL = "@m_almultaqa"
 
 # رقم صيغة ملف الإعدادات. أي تغيير بالحقول لازم يرفعه ويضيف ترحيل بـ_migrate،
 # حتى ملف قديم ينقرا ويتحدّث بدل ما ينرمى.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 # كم مصدر محذوف نخلّي محفوظ (عشان يرجع مثل ما كان إذا انضاف مرة ثانية)
 REMEMBER_LIMIT = 10
 
@@ -100,6 +100,8 @@ class Settings:
     proxy_pass: str = ""
 
     auto_publish: bool = False
+    # منشورات بلا صورة (نص بس): تنشر تلقائياً مثل غيرها؟ (كانت ما تنشر أبداً)
+    text_only_auto: bool = True
     publish_delay: int = 0          # دقايق الانتظار قبل النشر التلقائي (0 = فوراً)
     publish_interval: int = 120     # دقايق الفاصل بين منشور ومنشور (0 = بلا فاصل)
     autostart: bool = False

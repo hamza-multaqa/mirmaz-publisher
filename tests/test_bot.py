@@ -323,6 +323,50 @@ class SchedulerDestinationTest(Base):
         self.assertEqual(self.api.sent[-1]["chat"], "@m_almultaqa")
 
 
+class TextOnlyTest(Base):
+    """منشور بلا صورة: كان ما ينشر تلقائياً أبداً — صار ينشر مثل غيره (إعداد)."""
+
+    def test_text_only_post_auto_publishes_to_the_channel(self):
+        self.settings.auto_publish = True
+        self.settings.publish_interval = 0
+        self.settings.send_to_me = False
+        self.push(self.message(mid=111, text=SRC_TEXT, photo=False), uid=111)
+        row = self.store.items()[0]
+        self.assertEqual(row["status"], SENT)
+        self.assertEqual(self.api.sent[0]["chat"], "@m_almultaqa")
+        self.assertEqual(self.api.sent[0]["kind"], "text")
+
+    def test_setting_off_keeps_text_only_waiting(self):
+        self.settings.auto_publish = True
+        self.settings.text_only_auto = False
+        self.push(self.message(mid=112, text=SRC_TEXT, photo=False), uid=112)
+        row = self.store.items()[0]
+        self.assertEqual(row["status"], HELD)
+        self.assertEqual(int(row["auto"] or 0), 0)
+        self.assertEqual(self.api.sent, [])
+
+    def test_rearm_brings_text_only_back_when_allowed(self):
+        self.settings.auto_publish = False
+        self.push(self.message(mid=113, text=SRC_TEXT, photo=False,
+                               date=int(time.time()) - 600), uid=113, catchup=True)
+        self.assertEqual(int(self.store.items()[0]["auto"] or 0), 0)
+        self.assertEqual(self.w.rearm_backlog(), 1)
+
+    def test_composed_tag_does_not_block_publishing(self):
+        """شيب «بلوك التعريف مضاف من عندنا» تنبيه بس — مو مانع."""
+        self.settings.auto_publish = True
+        self.settings.publish_interval = 0
+        self.settings.send_to_me = False
+        self.settings.sources = [Source(key="@Abwaab_Iraq")]
+        text = "منشور أبواب بلا أي بلوك تعريف"
+        self.push(self.message(mid=114, chat_id=777, username="Abwaab_Iraq",
+                               text=text, photo=False), uid=114)
+        row = self.store.items()[0]
+        self.assertEqual(int(row["composed"] or 0), 1)      # البلوك انضاف من عندنا
+        self.assertEqual(int(row["needs_review"] or 0), 0)  # بس ما يوقف النشر
+        self.assertEqual(row["status"], SENT)
+
+
 class PublishTest(Base):
     def _queued(self):
         self.push(self.message(mid=21), uid=21)

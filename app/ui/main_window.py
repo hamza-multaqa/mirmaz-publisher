@@ -450,7 +450,11 @@ class MainWindow(QWidget):
         top = QHBoxLayout()
         self.lbl_meta = muted("اختار منشور من القائمة")
         top.addWidget(self.lbl_meta, 1)
-        self.chip_composed = Chip("بلوك التعريف من عندنا — دقّق", "warn")
+        self.chip_composed = Chip("بلوك التعريف مضاف من عندنا", "warn")
+        self.chip_composed.setToolTip(
+            "المنشور ما كان بيه سطور معرّف/رقم، فزدنا البلوك بنهايته. "
+            "هذا تنبيه بس — ما يمنع النشر التلقائي."
+        )
         self.chip_composed.hide()
         top.addWidget(self.chip_composed, 0, Qt.AlignTop)
         self.chip_review = Chip("ما عرفت أضيف بلوكنا — راجعه", "err")

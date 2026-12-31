@@ -278,6 +278,17 @@ class SettingsPage(QWidget):
         self.sw_auto = ToggleSwitch(self.settings.auto_publish)
         r1.addWidget(self.sw_auto, 0, Qt.AlignTop)
         v5.addLayout(r1)
+        r1b = QHBoxLayout()
+        t1b = muted("منشورات بلا صورة (نص بس) تنشر تلقائياً مثل غيرها")
+        t1b.setWordWrap(True)
+        r1b.addWidget(t1b, 1)
+        self.sw_text_only = ToggleSwitch(bool(getattr(self.settings, "text_only_auto", True)))
+        r1b.addWidget(self.sw_text_only, 0, Qt.AlignTop)
+        v5.addLayout(r1b)
+        v5.addWidget(muted(
+            "منشورات أبواب كثير منها نص بلا صورة. إذا طفّيتها، أي منشور بلا صورة ينتظر ضغطتك. "
+            "المنشور اللي نصه ناقص أو بلوكه فاضي يبقى ينتظر تدقيقك على كل حال."
+        ))
         r3 = QHBoxLayout()
         t3 = muted("تأخير النشر (دقايق) — فرصة تراجع المنشور أو تلغيه قبل ما ينشر")
         t3.setWordWrap(True)
@@ -634,6 +645,7 @@ class SettingsPage(QWidget):
         s.proxy_user = self.in_proxy_user.text().strip()
         s.proxy_pass = self.in_proxy_pass.text()
         s.auto_publish = self.sw_auto.isChecked()
+        s.text_only_auto = self.sw_text_only.isChecked()
         s.publish_delay = int(self.spin_delay.value())
         s.publish_interval = int(self.spin_interval.value())
         for key, (spin, cmb) in getattr(self, "limit_widgets", {}).items():

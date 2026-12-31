@@ -36,7 +36,9 @@ class WhyWaitingTest(unittest.TestCase):
         r = row(needs_review=1, text_final="منشور فيه تلغرام بلا نقطتين")
         self.assertEqual(why_waiting(r, self.s), REVIEW)
 
-    def test_no_photo_says_so(self):
+    def test_no_photo_says_so_only_when_setting_off(self):
+        self.assertEqual(why_waiting(row(file_id=""), self.s), "")   # الافتراضي: تنشر
+        self.s.text_only_auto = False
         self.assertEqual(why_waiting(row(file_id=""), self.s), NO_PHOTO)
 
     def test_backlog_says_so(self):

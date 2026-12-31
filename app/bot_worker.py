@@ -303,8 +303,9 @@ class BotWorker(QThread):
         stamp = int(msg.get("date") or 0)
         age = (int(time.time()) - stamp) if stamp else None
         fresh_backlog = bool(catchup) and age is not None and 0 <= age <= CATCHUP_MAX_AGE
+        text_only_ok = bool(photo_id) or bool(getattr(self.settings, "text_only_auto", True))
         auto = ((not catchup or fresh_backlog) and bool(self.settings.auto_publish)
-                and bool(photo_id) and not needs_review)
+                and text_only_ok and not needs_review)
         if catchup and fresh_backlog:
             log.info("منشور من الجلب عمره %d دقيقة — مؤهّل للنشر التلقائي", age // 60)
         # التأخير = حد أدنى قبل النشر. الفاصل بين المنشورات وحد المصدر يتحدّدون
@@ -576,7 +577,8 @@ class BotWorker(QThread):
         """
         cutoff = _when(int(time.time()) - CATCHUP_MAX_AGE)
         try:
-            n = self.store.rearm_pending(cutoff)
+            n = self.store.rearm_pending(
+                cutoff, need_photo=not bool(getattr(self.settings, "text_only_auto", True)))
         except Exception as exc:  # noqa: BLE001
             log.warning("إرجاع منشورات الجلب للطابور: %s", exc)
             return 0

@@ -30,7 +30,7 @@ def why_waiting(row: Dict[str, Any], settings, now_ts: int = 0) -> str:
         if empty_template_lines(row.get("text_final") or ""):
             return BLANK
         return REVIEW
-    if not (row.get("file_id") or "").strip():
+    if not (row.get("file_id") or "").strip() and not getattr(settings, "text_only_auto", True):
         return NO_PHOTO
     if not int(row.get("auto") or 0):
         return BACKLOG
