@@ -242,6 +242,42 @@ class BacklogProofTest(Base):
         self.assertEqual(self.api.sent, [])
 
 
+class IntervalOffTest(Base):
+    """عطل «من ضفنا التوقيتات المنشورات توقفت».
+
+    المنشور كان ينحجز على وقت محسوب بالفاصل (١٢٠ دقيقة)، ولو المستخدم طفّى
+    الفاصل يبقى معلّق على وقته القديم — لأن due_at كان ينحسب بـmax مع القيمة
+    المحفوظة، يعني ما يرجع لورا أبداً. هسه ينحسب من جديد كل جولة.
+    """
+
+    def test_interval_off_releases_post_stuck_with_old_due(self):
+        self.settings.auto_publish = True
+        self.settings.publish_interval = 120
+        self.push(self.message(mid=81), uid=81)          # الأول ينشر فوراً
+        self.push(self.message(mid=82), uid=82)          # الثاني ينحجز +١٢٠ دقيقة
+        stuck = [r for r in self.store.items() if r["status"] == HELD][0]
+        self.assertGreater(int(stuck["due_at"]) - int(time.time()), 60 * 60)
+        # المستخدم طفّى التوقيتات
+        self.settings.publish_interval = 0
+        self.w._publish_due()
+        self.assertEqual(self.store.get(stuck["key"])["status"], SENT)
+
+    def test_interval_off_then_restart_publishes_catchup_post(self):
+        """حالته بالحرف: التوقيتات مطفية، منشور وصل والتطبيق مسكّر، بعدها يفتح → ينشر."""
+        self.settings.auto_publish = True
+        self.settings.publish_interval = 0
+        self.settings.publish_delay = 0
+        self.api.updates = [{
+            "update_id": 91,
+            "business_message": self.message(mid=91, date=int(time.time()) - 3600),
+        }]
+        self.assertTrue(self.w._startup())
+        rows = self.store.items()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], SENT)
+        self.assertEqual(len(self.api.sent), 1)
+
+
 class PublishTest(Base):
     def _queued(self):
         self.push(self.message(mid=21), uid=21)

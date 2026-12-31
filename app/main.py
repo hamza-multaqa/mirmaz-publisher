@@ -53,6 +53,11 @@ def main() -> int:
         return 0
 
     settings = Settings.load()
+    # مسار التركيب الثابت: عليه ينكتب مفتاح «يشتغل مع الويندوز» حتى يصمد بعد التحديث
+    try:
+        autostart.remember_install(settings)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("تثبيت مسار البرنامج: %s", exc)
     # نسخة أمان من الإعدادات والسجل قبل أي تشغيل لنسخة جديدة — تحديث ما يضيّع بيانات
     try:
         snap = snapshot_data(APP_VERSION)
@@ -86,6 +91,7 @@ def main() -> int:
     act_open = menu.addAction("افتح البرنامج")
     act_check = menu.addAction("فحص الإعداد")
     act_auto = menu.addAction("النشر التلقائي: " + ("شغّال" if settings.auto_publish else "مطفأ"))
+    win.set_auto_action(act_auto)
     menu.addSeparator()
     act_quit = menu.addAction("خروج")
     tray.setContextMenu(menu)
@@ -146,11 +152,23 @@ def main() -> int:
     worker.sig_item.connect(on_item)
     worker.sig_post.connect(on_post)
 
-    if autostart.is_supported() and settings.autostart != autostart.is_enabled():
-        autostart.set_enabled(settings.autostart)
+    # «يشتغل مع الويندوز»: نصلّح المفتاح بكل تشغيل (المسار أو الهدف ممكن يكونوا خربوا)
+    if autostart.is_supported():
+        try:
+            autostart.refresh(settings)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ضبط التشغيل مع الويندوز: %s", exc)
 
-    win.show()
-    if not settings.has_bot() or not settings.setup_done:
+    # تشغيل مع الويندوز = بالخلفية بلا نافذة (ما نطلّع نافذة على سطح المكتب الصبح).
+    # إذا البرنامج لسه ما انضبط، نطلّع النافذة حتى يشوف شنو ناقص.
+    booting = any(str(arg).startswith("--boot") for arg in sys.argv[1:])
+    if booting and not settings.has_bot():
+        booting = False
+    if booting:
+        log.info("تشغيل مع الويندوز — بالخلفية")
+    else:
+        win.show()
+    if not booting and (not settings.has_bot() or not settings.setup_done):
         dlg = ChecklistDialog(settings, worker, win)
         dlg.exec()
         if settings.has_bot():

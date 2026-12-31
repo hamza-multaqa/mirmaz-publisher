@@ -63,6 +63,7 @@ _NEW_COLUMNS = (
     ("needs_review", "INTEGER DEFAULT 0"),
     ("due_at", "INTEGER"),
     ("wait_reason", "TEXT"),
+    ("hold_until", "INTEGER"),
 )
 
 
@@ -240,6 +241,10 @@ class Store:
 
     def set_needs_review(self, key: str, value: bool) -> None:
         self._exec("UPDATE items SET needs_review = ? WHERE key = ?", (int(bool(value)), key))
+
+    def set_hold(self, key: str, until: int) -> None:
+        """أرضية ثابتة: ما ينشر قبل هذا الوقت (تأخير النشر). ما يلمسها ترتيب الطابور."""
+        self._exec("UPDATE items SET hold_until = ? WHERE key = ?", (int(until), key))
 
     def set_due(self, key: str, due_at: int) -> None:
         """وقت النشر المؤجّل (epoch ثواني)."""

@@ -2,11 +2,14 @@
 """صفحة الإعدادات: التوكن، القناة، بيانات المكتبة، المصادر."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
+from .. import autostart
 from ..caption import DEFAULT_BLOCK
 from ..config import DEFAULT_HANDLE, DEFAULT_SOURCE, DEFAULT_WHATSAPP, Settings, Source
 from ..paths import APP_TITLE, APP_VERSION
@@ -310,12 +313,16 @@ class SettingsPage(QWidget):
             "منشور قبل ما يخلص دوره وقبل ما يخلص «تأخير النشر». ٠ = بلا فاصل."
         ))
         r2 = QHBoxLayout()
-        t2 = muted("تشغيل التطبيق مع الويندوز")
+        t2 = muted("يشتغل مع الويندوز (يفتح لحاله أول ما تشتغل الحاسبة)")
         t2.setWordWrap(True)
         r2.addWidget(t2, 1)
         self.sw_start = ToggleSwitch(self.settings.autostart)
         r2.addWidget(self.sw_start, 0, Qt.AlignTop)
         v5.addLayout(r2)
+        self.lbl_start = muted("")
+        self.lbl_start.setWordWrap(True)
+        v5.addWidget(self.lbl_start)
+        self._sync_start()
         root.addWidget(c5)
 
         root.addWidget(Separator())
@@ -468,6 +475,26 @@ class SettingsPage(QWidget):
             lay.addWidget(row)
             self.limit_widgets[src.key] = (spin, cmb)
 
+    # -- التشغيل مع الويندوز ---------------------------------------------
+    def _sync_start(self) -> None:
+        """يكتب حالة «يشتغل مع الويندوز» بجملة واضحة (ومسار الملف المسجّل)."""
+        lbl = getattr(self, "lbl_start", None)
+        if lbl is None:
+            return
+        if not autostart.is_supported():
+            lbl.setText("هذي الميزة للويندوز بس.")
+            return
+        value = autostart.registered()
+        exe = autostart.exe_in_command(value)
+        if not self.sw_start.isChecked():
+            lbl.setText("مطفي — البرنامج ما يفتح لحاله، وتحتاج تفتحه بيدك كل يوم.")
+        elif value and exe and Path(exe).is_file():
+            lbl.setText("مسجّل ✓ — يفتح مع الويندوز بالخلفية بلا نافذة.\nالملف: %s" % exe)
+        elif value:
+            lbl.setText("مسجّل بس المسار ما موجود (%s) — اضغط «حفظ الإعدادات» حتى يتصلّح." % exe)
+        else:
+            lbl.setText("مطفي بالويندوز — اضغط «حفظ الإعدادات» حتى يتسجّل.")
+
     # -- البروكسي ---------------------------------------------------------
     def _sync_proxy_fields(self) -> None:
         manual = self.cmb_mode.currentData() == "manual"
@@ -618,4 +645,8 @@ class SettingsPage(QWidget):
         if not s.sources:
             s.sources = [Source(key=DEFAULT_SOURCE)]
         s.save()
+        # نطبّق «يشتغل مع الويندوز» فوراً — مو بس نكتبه بالإعدادات
+        if autostart.is_supported():
+            autostart.refresh(s)
+        self._sync_start()
         self.on_saved()

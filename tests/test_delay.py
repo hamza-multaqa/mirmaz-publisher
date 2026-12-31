@@ -18,6 +18,12 @@ from test_bot import Base  # noqa: E402
 
 
 class DelayTest(Base):
+    def _end_window(self, key):
+        """نحاكي انقضاء مدة التأخير: الوقت المجدول والأرضية الثابتة الاتنين يرجعوا لورا."""
+        past = int(time.time()) - 1
+        self.store.set_due(key, past)
+        self.store.set_hold(key, past)
+
     def _queued(self, delay=5, text=None):
         self.settings.auto_publish = True
         self.settings.publish_delay = delay
@@ -50,7 +56,7 @@ class DelayTest(Base):
 
     def test_publishes_when_window_ends(self):
         row = self._queued(delay=5)
-        self.store.set_due(row["key"], int(time.time()) - 1)
+        self._end_window(row["key"])
         self.w._publish_due()
         self.assertEqual(len(self.api.sent), 1)
         self.assertEqual(self.store.get(row["key"])["status"], SENT)
@@ -62,7 +68,7 @@ class DelayTest(Base):
     def test_cancel_during_window_never_publishes(self):
         row = self._queued()
         self.store.set_status(row["key"], IGNORED)
-        self.store.set_due(row["key"], int(time.time()) - 1)
+        self._end_window(row["key"])
         self.w._publish_due()
         self.assertEqual(self.api.sent, [])
         self.assertEqual(self.store.get(row["key"])["status"], IGNORED)
@@ -70,7 +76,7 @@ class DelayTest(Base):
     def test_edit_during_window_publishes_edited_text(self):
         row = self._queued()
         self.store.update_text(row["key"], "نص معدّل من عنده")
-        self.store.set_due(row["key"], int(time.time()) - 1)
+        self._end_window(row["key"])
         self.w._publish_due()
         self.assertEqual(len(self.api.sent), 1)
         self.assertEqual(self.api.sent[0]["text"], "نص معدّل من عنده")
@@ -78,7 +84,7 @@ class DelayTest(Base):
     def test_survives_restart(self):
         row = self._queued()
         key = row["key"]
-        self.store.set_due(key, int(time.time()) - 1)
+        self._end_window(key)
         self.store.close()
         # تطبيق جديد على نفس الملف
         store2 = Store(Path(self.tmp) / "h.db")
@@ -94,7 +100,7 @@ class DelayTest(Base):
     def test_auto_off_holds_scheduled_post(self):
         row = self._queued()
         self.settings.auto_publish = False
-        self.store.set_due(row["key"], int(time.time()) - 1)
+        self._end_window(row["key"])
         self.w._publish_due()
         self.assertEqual(self.api.sent, [])
         self.assertEqual(self.store.get(row["key"])["status"], HELD)

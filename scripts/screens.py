@@ -200,7 +200,7 @@ def main() -> None:
 
     worker = FakeWorker()
     win = MainWindow(settings, store, worker)
-    win.resize(1040, 720)
+    win.resize(1440, 900)
     worker.sig_me.emit("@multaqa_pub_bot")
     worker.sig_channel.emit("مكتبة الملتقى / الموصل (@m_almultaqa)")
     worker.sig_state.emit("online", "متصل — ناطر منشورات مرمزان.")
@@ -227,7 +227,7 @@ def main() -> None:
     empty_store = Store(data_dir / "empty.db")
     empty_store.clear_all()
     empty = MainWindow(settings, empty_store, worker)
-    empty.resize(1040, 720)
+    empty.resize(1440, 900)
     empty._set_page(1)
     empty.refresh_inbox()
     grab(empty, "2d-incoming-empty.png")
@@ -255,6 +255,11 @@ def main() -> None:
         bar = area.verticalScrollBar()
         bar.setValue(int(bar.maximum() * 0.62))
     grab(win, "4c-settings-limits.png")
+    # كارت التوقيتات + «يشتغل مع الويندوز»
+    for area in win.settings_page.findChildren(type(win.history_area)):
+        bar = area.verticalScrollBar()
+        bar.setValue(int(bar.maximum() * 0.86))
+    grab(win, "4d-settings-timing.png")
 
     pv = PreviewDialog(store.get("9001:441"), None)
     pv.resize(580, 780)

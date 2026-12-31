@@ -21,7 +21,7 @@ DEFAULT_CHANNEL = "@m_almultaqa"
 
 # رقم صيغة ملف الإعدادات. أي تغيير بالحقول لازم يرفعه ويضيف ترحيل بـ_migrate،
 # حتى ملف قديم ينقرا ويتحدّث بدل ما ينرمى.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 # كم مصدر محذوف نخلّي محفوظ (عشان يرجع مثل ما كان إذا انضاف مرة ثانية)
 REMEMBER_LIMIT = 10
 
@@ -105,6 +105,8 @@ class Settings:
     autostart: bool = False
 
     setup_done: bool = False
+    # مسار التركيب الثابت (ملف البرنامج الأصلي) — عليه ينكتب مفتاح «يشتغل مع الويندوز»
+    install_path: str = ""
     # صيغة الملف المحفوظ (تنكتب مع كل حفظ، وتُقرأ عند الفتح للترحيل)
     schema_version: int = SCHEMA_VERSION
     extra: Dict[str, Any] = field(default_factory=dict)

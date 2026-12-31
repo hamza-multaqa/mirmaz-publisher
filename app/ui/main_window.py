@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QListWidget
 from .. import update
 from ..config import Settings
 from ..paths import APP_TITLE, APP_VERSION, assets_dir
-from ..queue_reason import why_waiting
+from ..queue_reason import summarize, why_waiting
 from ..store import FAILED, HELD, IGNORED, SENT, UNKNOWN, Store
 from ..update_thread import UpdateThread
 from .checklist import ChecklistDialog
@@ -408,6 +408,20 @@ class MainWindow(QWidget):
         head.addWidget(self.chip_inbox, 0, Qt.AlignTop)
         lay.addLayout(head)
 
+        # سطر «ليش ما انشر شي»: يشرح حالة الطابور كلها بجملة وحدة، وبيه زر إذا الحل بضغطة
+        why = QHBoxLayout()
+        why.setSpacing(8)
+        self.lbl_why_all = QLabel("")
+        self.lbl_why_all.setWordWrap(True)
+        self.lbl_why_all.setStyleSheet("color:%s; font-size:15px;" % C["warn"])
+        self.lbl_why_all.hide()
+        why.addWidget(self.lbl_why_all, 1)
+        self.btn_auto_on = button("شغّل النشر التلقائي", "primary")
+        self.btn_auto_on.clicked.connect(self._turn_auto_on)
+        self.btn_auto_on.hide()
+        why.addWidget(self.btn_auto_on, 0)
+        lay.addLayout(why)
+
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
 
@@ -793,6 +807,7 @@ class MainWindow(QWidget):
         self.nav[1].setText(NAV[1] + (" (%d)" % held if held else ""))
         self.chip_inbox.setText("%d بالانتظار" % held if held else "ماكو جديد")
         self.chip_inbox.set_tone("warn" if held else "muted")
+        self._update_why_banner(held)
         self._apply_dest()
         last = self.store.items(limit=1)
         if last:
@@ -803,6 +818,38 @@ class MainWindow(QWidget):
         self.refresh_inbox()
         self._fill_history([r for r in self.store.items(limit=120)
                             if r.get("status") != HELD])
+
+    def _update_why_banner(self, held: int = 0) -> None:
+        """جملة وحدة تحت عنوان الصفحة: ليش المنشورات واقفة."""
+        try:
+            text, action = summarize(self.store.pending(), self.settings)
+        except Exception:
+            text, action = "", ""
+        if not held or not text:
+            self.lbl_why_all.hide()
+            self.btn_auto_on.hide()
+            return
+        self.lbl_why_all.setText("⏳ " + text)
+        self.lbl_why_all.show()
+        self.btn_auto_on.setVisible(action == "auto_on")
+
+    def _turn_auto_on(self) -> None:
+        """ضغطة وحدة: شغّل النشر التلقائي وحدّث كل شي."""
+        self.settings.auto_publish = True
+        self.settings.save()
+        act = getattr(self, "act_auto", None)
+        if act is not None:
+            act.setText("النشر التلقائي: شغّال")
+        self._set_status("online", "النشر التلقائي صار شغّال — المنشورات راح تنزل بوقتها.")
+        try:
+            self.worker.replan()
+        except Exception:
+            pass
+        self.refresh()
+
+    def set_auto_action(self, action) -> None:
+        """من النافذة الرئيسية: عنصر القائمة حتى يبقى نصه مطابق للحالة."""
+        self.act_auto = action
 
     def _fill_recent(self) -> None:
         """آخر المنشورات بلوحة التحكم — قراءة بس، نفس بيانات السجل."""

@@ -38,3 +38,21 @@ def why_waiting(row: Dict[str, Any], settings, now_ts: int = 0) -> str:
     if reason:
         return reason
     return ""
+
+
+def summarize(rows, settings) -> tuple:
+    """جملة وحدة عن كل المنشورات الواقفة، وشنو يسوي المستخدم.
+
+    يرجع (النص، الإجراء): الإجراء "auto_on" إذا السبب هو النشر التلقائي المطفأ،
+    يعني زر واحد يشغّله وينحلّ كل شي.
+    """
+    held = [r for r in (rows or []) if str(r.get("status") or "") == "held"]
+    if not held:
+        return "", ""
+    counts = {}
+    for row in held:
+        reason = why_waiting(row, settings) or "باقي على الفاصل — ينشر بوقته"
+        counts[reason] = counts.get(reason, 0) + 1
+    reason = max(counts.items(), key=lambda kv: kv[1])[0]
+    head = ("%d منشورات منتظرة — السبب: %s" % (len(held), reason)) if len(held) > 1 else reason
+    return head, ("auto_on" if reason == OFF else "")

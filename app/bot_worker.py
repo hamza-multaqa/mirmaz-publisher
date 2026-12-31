@@ -326,6 +326,7 @@ class BotWorker(QThread):
             return False
         if floor:
             self.store.set_due(key, floor)
+            self.store.set_hold(key, floor)
             log.info("منشور مؤجّل %s — ما ينشر قبل %d دقيقة", key, delay)
         if photo_id:
             self._fetch_photo(key, photo_id)
@@ -493,7 +494,10 @@ class BotWorker(QThread):
                 if (row.get("wait_reason") or "") != reason:
                     self.store.set_wait_reason(row["key"], reason)
                 continue
-            slot = max(next_ok, int(row.get("due_at") or 0), now)
+            # الوقت ينحسب من الصفر كل جولة: لو المستخدم طفّى الفاصل أو غيّره،
+            # المنشور يرجع لوقته الجديد بدل ما يبقى معلّق على وقت محسوب قبل.
+            # أرضية التأخير ثابتة ومحفوظة وقت الوصول؛ الفاصل ينحسب من جديد كل جولة
+            slot = max(next_ok, now, int(row.get("hold_until") or 0))
             next_ok = slot + interval
             if int(row.get("due_at") or 0) != slot:
                 self.store.set_due(row["key"], slot)
@@ -546,16 +550,20 @@ class BotWorker(QThread):
             block = src.block if src is not None else ""
             append_block = src.append_block if src is not None else True
             final, how, block_used = compose_ex(original, handle, phone, block, append_block)
-            if final == row.get("text_final"):
-                continue
             blank = empty_template_lines(final)
-            self.store.replace_from_source(
-                key, original, final, block_used, needs_review=bool(blank),
-            )
-            self.store.set_composed(key, how == "append")
-            self.store.set_status(key, HELD, error=None)
-            self.store.set_wait_reason(key, "")
-            fixed += 1
+            if final != row.get("text_final"):
+                self.store.replace_from_source(
+                    key, original, final, block_used, needs_review=bool(blank),
+                )
+                self.store.set_composed(key, how == "append")
+                self.store.set_status(key, HELD, error=None)
+                self.store.set_wait_reason(key, "")
+                fixed += 1
+            else:
+                # النص نفسه بس الأعلام يمكن خربانة (1.4.1 كان يعلّم منشورات سليمة
+                # «ناطي تدقيق»، والمنشور يبقى واقف للأبد). نصلّحها كل فتحة.
+                self.store.set_needs_review(key, bool(blank))
+                self.store.set_composed(key, how == "append")
         if fixed:
             log.info("انعاد بناء بلوك التعريف لـ%d منشور منتظر", fixed)
         return fixed
@@ -579,6 +587,10 @@ class BotWorker(QThread):
     # ------------------------------------------------------------------
     # النشر
     # ------------------------------------------------------------------
+    def replan(self) -> None:
+        """بعد تغيير الإعدادات (فاصل/حد/تلقائي): رتّب الطابور من جديد وانشر اللي صار دوره."""
+        threading.Thread(target=self._publish_due, daemon=True).start()
+
     def publish(self, key: str, manual: bool = True) -> None:
         threading.Thread(target=self._publish, args=(key, manual), daemon=True).start()
 

@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config import Settings  # noqa: E402
 from app.queue_reason import (BACKLOG, BLANK, NO_PHOTO, OFF, REVIEW,  # noqa: E402
-                              why_waiting)
+                              summarize, why_waiting)
 
 
 def row(**kw):
@@ -55,6 +55,29 @@ class WhyWaitingTest(unittest.TestCase):
 
     def test_empty_row(self):
         self.assertEqual(why_waiting({}, self.s), "")
+
+
+class SummarizeTest(unittest.TestCase):
+    def setUp(self):
+        self.s = Settings()
+        self.s.auto_publish = True
+
+    def test_auto_off_gives_one_tap_action(self):
+        self.s.auto_publish = False
+        rows = [row(), row(), row()]
+        text, action = summarize(rows, self.s)
+        self.assertIn("3 منشورات منتظرة", text)
+        self.assertIn(OFF, text)
+        self.assertEqual(action, "auto_on")
+
+    def test_interval_reason_has_no_action(self):
+        text, action = summarize([row(due_at=1)], self.s)
+        self.assertEqual(action, "")
+        self.assertTrue(text)
+
+    def test_nothing_waiting(self):
+        self.assertEqual(summarize([], self.s), ("", ""))
+        self.assertEqual(summarize([row(status="sent")], self.s), ("", ""))
 
 
 if __name__ == "__main__":
