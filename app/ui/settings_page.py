@@ -2,7 +2,6 @@
 """صفحة الإعدادات: التوكن، القناة، بيانات المكتبة، المصادر."""
 from __future__ import annotations
 
-from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
@@ -323,13 +322,13 @@ class SettingsPage(QWidget):
             "١٢٠ = منشور كل ساعتين (الافتراضي). العدّ يكمّل بعد ما تسكّر البرنامج، وما ينشر "
             "منشور قبل ما يخلص دوره وقبل ما يخلص «تأخير النشر». ٠ = بلا فاصل."
         ))
-        r2 = QHBoxLayout()
-        t2 = muted("يشتغل مع الويندوز (يفتح لحاله أول ما تشتغل الحاسبة)")
-        t2.setWordWrap(True)
-        r2.addWidget(t2, 1)
-        self.sw_start = ToggleSwitch(self.settings.autostart)
-        r2.addWidget(self.sw_start, 0, Qt.AlignTop)
-        v5.addLayout(r2)
+        v5.addWidget(Separator())
+        v5.addWidget(h2("يشتغل مع الويندوز — تلقائي دايماً"))
+        v5.addWidget(muted(
+            "يفتح لحاله أول ما تشتغل الحاسبة، بالخلفية بلا نافذة وبلا شريط أوامر، ويكمل "
+            "شغله من صينية النظام. ما تحتاج تسوّي شي: المفتاح ينكتب ويتصلّح لحاله بكل "
+            "تشغيل وبعد كل تحديث، وإذا انتقل ملف البرنامج لمكان ثاني يتحدّث لحاله."
+        ))
         self.lbl_start = muted("")
         self.lbl_start.setWordWrap(True)
         v5.addWidget(self.lbl_start)
@@ -492,19 +491,11 @@ class SettingsPage(QWidget):
         lbl = getattr(self, "lbl_start", None)
         if lbl is None:
             return
-        if not autostart.is_supported():
-            lbl.setText("هذي الميزة للويندوز بس.")
-            return
-        value = autostart.registered()
-        exe = autostart.exe_in_command(value)
-        if not self.sw_start.isChecked():
-            lbl.setText("مطفي — البرنامج ما يفتح لحاله، وتحتاج تفتحه بيدك كل يوم.")
-        elif value and exe and Path(exe).is_file():
-            lbl.setText("مسجّل ✓ — يفتح مع الويندوز بالخلفية بلا نافذة.\nالملف: %s" % exe)
-        elif value:
-            lbl.setText("مسجّل بس المسار ما موجود (%s) — اضغط «حفظ الإعدادات» حتى يتصلّح." % exe)
-        else:
-            lbl.setText("مطفي بالويندوز — اضغط «حفظ الإعدادات» حتى يتسجّل.")
+        st = autostart.status(self.settings)
+        text = st["text"]
+        if st["supported"] and not st["healthy"]:
+            text += "\nاضغط «حفظ الإعدادات» أو أعد فتح البرنامج — يتصلّح لحاله."
+        lbl.setText(text)
 
     # -- البروكسي ---------------------------------------------------------
     def _sync_proxy_fields(self) -> None:
@@ -653,7 +644,7 @@ class SettingsPage(QWidget):
                 if src.key == key:
                     src.limit_count = int(spin.value())
                     src.limit_period = cmb.currentData() or "day"
-        s.autostart = self.sw_start.isChecked()
+        s.autostart = True          # تلقائي دايماً — ماكو خيار يدوي
         if not s.sources:
             s.sources = [Source(key=DEFAULT_SOURCE)]
         s.save()

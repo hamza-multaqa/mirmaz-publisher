@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QLockFile, Qt
+from PySide6.QtCore import QLockFile, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
@@ -49,10 +49,21 @@ def main() -> int:
     lock = QLockFile(str(app_data_dir() / "app.lock"))
     lock.setStaleLockTime(30000)
     if not lock.tryLock(300):
+        if any(str(a).startswith(autostart.BOOT_FLAG) for a in sys.argv[1:]):
+            # إقلاع مع الويندوز والبرنامج مفتوح من قبل: نسكّر بسكوت بلا أي نافذة.
+            log.info("تشغيل مع الويندوز: البرنامج مفتوح من قبل — ما نطلّع نافذة")
+            return 0
         QMessageBox.information(None, APP_TITLE, "البرنامج مفتوح من قبل. دوّره بالمهمات.")
         return 0
 
     settings = Settings.load()
+    # «يشتغل مع الويندوز» تلقائي دايماً — حتى لو ملف إعدادات قديم بي False.
+    if not settings.autostart:
+        settings.autostart = True
+        try:
+            settings.save()
+        except Exception:
+            pass
     # مسار التركيب الثابت: عليه ينكتب مفتاح «يشتغل مع الويندوز» حتى يصمد بعد التحديث
     try:
         autostart.remember_install(settings)
@@ -71,6 +82,11 @@ def main() -> int:
         log.info("منشورات كان إرسالها منقطع: %d", interrupted)
     log.info("بدء التشغيل — التلقائي=%s الوجهة=%s", settings.auto_publish,
              settings.destination_label())
+    # تشغيل مع الويندوز = بالخلفية بلا نافذة. إذا البرنامج لسه ما انضبط، نطلّع
+    # النافذة حتى يشوف شنو ناقص.
+    booting = any(str(arg).startswith(autostart.BOOT_FLAG) for arg in sys.argv[1:])
+    if booting and not settings.has_bot():
+        booting = False
 
     worker = BotWorker(settings, store)
     # المنشورات المنتظرة: نعيد بناء بلوك التعريف بنص النسخة الحالية قبل أي نشر
@@ -96,6 +112,21 @@ def main() -> int:
     act_quit = menu.addAction("خروج")
     tray.setContextMenu(menu)
     tray.show()
+    if booting:
+        # الصينية يمكن ما تكون جاهزة بأول ثواني الإقلاع: نعيد المحاولة، وإذا بقيت
+        # مو متاحة نطلّع النافذة حتى ما يبقى البرنامج مخفي بلا وصول.
+        def _ensure_tray() -> None:
+            if QSystemTrayIcon.isSystemTrayAvailable() and not tray.isVisible():
+                tray.show()
+
+        tray_timer = QTimer(app)
+        tray_timer.timeout.connect(_ensure_tray)
+        tray_timer.start(5000)
+        QTimer.singleShot(3000, lambda: tray.showMessage(
+            APP_TITLE, "البرنامج اشتغل مع الويندوز — شغّال بالخلفية.",
+            QSystemTrayIcon.Information, 5000))
+        QTimer.singleShot(25000, lambda: None if QSystemTrayIcon.isSystemTrayAvailable()
+                          else win.show())
 
     def show_win() -> None:
         win.showNormal()
@@ -152,18 +183,15 @@ def main() -> int:
     worker.sig_item.connect(on_item)
     worker.sig_post.connect(on_post)
 
-    # «يشتغل مع الويندوز»: نصلّح المفتاح بكل تشغيل (المسار أو الهدف ممكن يكونوا خربوا)
+    # «يشتغل مع الويندوز»: تلقائي دايماً — نكتب المفتاح ونصلّحه بكل تشغيل
+    # (بعد تحديث، أو إذا انتقل ملف البرنامج، أو إذا المفتاح انمسح).
     if autostart.is_supported():
         try:
-            autostart.refresh(settings)
+            autostart.refresh(settings, current=sys.executable)
+            log.info("التشغيل مع الويندوز: %s", autostart.LAST_STATUS)
         except Exception as exc:  # noqa: BLE001
             log.warning("ضبط التشغيل مع الويندوز: %s", exc)
 
-    # تشغيل مع الويندوز = بالخلفية بلا نافذة (ما نطلّع نافذة على سطح المكتب الصبح).
-    # إذا البرنامج لسه ما انضبط، نطلّع النافذة حتى يشوف شنو ناقص.
-    booting = any(str(arg).startswith("--boot") for arg in sys.argv[1:])
-    if booting and not settings.has_bot():
-        booting = False
     if booting:
         log.info("تشغيل مع الويندوز — بالخلفية")
     else:

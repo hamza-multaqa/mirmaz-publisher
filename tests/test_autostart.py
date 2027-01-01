@@ -134,5 +134,56 @@ class InstallPathTest(Base):
         self.assertEqual(autostart.target_exe(self.settings, current="/whatever"), str(self.exe))
 
 
+class AlwaysOnTest(Base):
+    """«يشتغل مع الويندوز» تلقائي دايماً — وهذا اللي كان يتوقف."""
+
+    def test_never_registers_a_versions_path(self):
+        versions = self.tmp / "MultaqaPublisher" / "versions" / "1.4.9"
+        versions.mkdir(parents=True)
+        running = versions / "MultaqaPublisher.exe"
+        running.write_bytes(b"MZ")
+        self.settings.install_path = ""
+        be = FakeRegistry("")
+        self.assertFalse(autostart.refresh(self.settings, be=be, current=str(running)))
+        self.assertEqual(be.value, "")
+        self.assertEqual(autostart.target_exe(self.settings, current=str(running)), "")
+
+    def test_registers_the_stable_path_even_when_running_from_versions(self):
+        versions = self.tmp / "MultaqaPublisher" / "versions" / "1.4.9"
+        versions.mkdir(parents=True)
+        running = versions / "MultaqaPublisher.exe"
+        running.write_bytes(b"MZ")
+        be = FakeRegistry("")
+        self.assertTrue(autostart.refresh(self.settings, be=be, current=str(running)))
+        self.assertEqual(be.value, autostart.command_for(str(self.exe)))
+
+    def test_repairs_after_the_file_moves(self):
+        moved = self.tmp / "Desktop" / "MultaqaPublisher.exe"
+        moved.parent.mkdir(parents=True)
+        moved.write_bytes(b"MZ")
+        be = FakeRegistry(autostart.command_for(str(self.exe)))
+        autostart.remember_install(self.settings, current=str(moved))
+        self.assertTrue(autostart.refresh(self.settings, be=be, current=str(moved)))
+        self.assertEqual(be.value, autostart.command_for(str(moved)))
+
+    def test_status_names_the_registered_file(self):
+        be = FakeRegistry(autostart.command_for(str(self.exe)))
+        st = autostart.status(self.settings, be=be)
+        self.assertTrue(st["healthy"])
+        self.assertIn(str(self.exe), st["text"])
+        self.assertIn("✓", st["text"])
+
+    def test_status_when_the_target_is_gone(self):
+        be = FakeRegistry('"C:\\gone\\MultaqaPublisher.exe" --boot')
+        st = autostart.status(self.settings, be=be)
+        self.assertFalse(st["healthy"])
+        self.assertIn("ما موجود", st["text"])
+
+    def test_status_when_not_registered(self):
+        st = autostart.status(self.settings, be=FakeRegistry(""))
+        self.assertFalse(st["healthy"])
+        self.assertIn("لسه ما انسجّل", st["text"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

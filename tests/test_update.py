@@ -188,5 +188,68 @@ class StageTest(unittest.TestCase):
         self.assertFalse(update.handoff_if_newer("1.3.5", argv=["x", "--handoff=1.3.0"]))
 
 
+class HandoffBootFlagTest(unittest.TestCase):
+    """علامة الإقلاع لازم تنتقل للنسخة الجديدة، وإلا «يشتغل مع الويندوز» يطلّع نافذة."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.old = os.environ.get("APPDATA")
+        os.environ["APPDATA"] = str(self.tmp)
+        exe = update.staged_exe("9.9.9")
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"MZ")
+        self.saved_running = update.running_exe
+        self.saved_popen = update.subprocess.Popen
+
+    def tearDown(self):
+        update.running_exe = self.saved_running
+        update.subprocess.Popen = self.saved_popen
+        if self.old is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = self.old
+
+    def _capture(self):
+        captured = {}
+
+        class FakePopen:
+            def __init__(self, args, **kwargs):
+                captured["args"] = list(args)
+
+        update.running_exe = lambda: Path("/x/MultaqaPublisher.exe")
+        update.subprocess.Popen = FakePopen
+        return captured
+
+    def test_boot_flag_is_carried_to_the_new_version(self):
+        captured = self._capture()
+        self.assertTrue(update.handoff_if_newer(
+            "1.4.0", argv=["MultaqaPublisher.exe", "--boot"]))
+        self.assertIn("--boot", captured["args"])
+        self.assertTrue(any(str(a).startswith("--handoff=") for a in captured["args"]))
+
+    def test_no_boot_flag_when_not_booting(self):
+        captured = self._capture()
+        self.assertTrue(update.handoff_if_newer("1.4.0", argv=["MultaqaPublisher.exe"]))
+        self.assertNotIn("--boot", captured["args"])
+
+    def test_prune_keeps_the_folder_the_run_key_points_at(self):
+        for version in ("1.3.9", "1.4.0", "1.4.9"):
+            exe = update.staged_exe(version)
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_bytes(b"MZ")
+        key_exe = update.staged_exe("1.4.9")
+        saved = update.autostart.registered if hasattr(update, "autostart") else None
+        from app import autostart as autostart_mod
+
+        saved_registered = autostart_mod.registered
+        autostart_mod.registered = lambda be=None: autostart_mod.command_for(str(key_exe))
+        try:
+            update.prune_versions(keep=1, running=None)
+        finally:
+            autostart_mod.registered = saved_registered
+        left = sorted(name for name, _ in update.installed_versions())
+        self.assertIn("1.4.9", left)
+
+
 if __name__ == "__main__":
     unittest.main()

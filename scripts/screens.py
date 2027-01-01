@@ -21,6 +21,38 @@ from app.store import Store  # noqa: E402
 from app.ui.checklist import ChecklistDialog  # noqa: E402
 from app.ui.main_window import MainWindow, PreviewDialog  # noqa: E402
 from app.ui.theme import apply_theme  # noqa: E402
+from app import autostart as _autostart  # noqa: E402
+
+
+class _DemoRegistry:
+    """محاكاة مفتاح ويندوز حتى تطلع صورة الإعدادات مثل ما تطلع عند حمزة."""
+
+    supported = True
+    value = _autostart.command_for(r"C:\Users\Hamza\Desktop\MultaqaPublisher.exe")
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+        return True
+
+    def delete(self):
+        self.value = ""
+        return True
+
+
+_autostart.backend = lambda: _DemoRegistry()
+# الصورة للعرض بس: على لينكس Path("C:\\...") مو ملف موجود، فنكتب نص الحالة الصحي
+_DEMO_EXE = r"C:\Users\Hamza\Desktop\MultaqaPublisher.exe"
+_autostart.status = lambda settings=None, be=None, current=None: {
+    "supported": True,
+    "registered": _autostart.command_for(_DEMO_EXE),
+    "exe": _DEMO_EXE,
+    "healthy": True,
+    "text": ("يشتغل مع الويندوز ✓ — يفتح لحاله أول ما تشتغل الحاسبة، بالخلفية بلا نافذة.\n"
+             "المسار المسجّل: \u200e" + _DEMO_EXE + "\u200e"),
+}
 
 OUT = Path("/workspace/shots")
 OUT.mkdir(exist_ok=True)
@@ -268,6 +300,11 @@ def main() -> None:
         bar = area.verticalScrollBar()
         bar.setValue(int(bar.maximum() * 0.86))
     grab(win, "4d-settings-timing.png")
+    # كارت «يشتغل مع الويندوز» كامل مع سطر الحالة والمسار
+    for area in win.settings_page.findChildren(type(win.history_area)):
+        bar = area.verticalScrollBar()
+        bar.setValue(bar.maximum())
+    grab(win, "4e-settings-autostart.png")
 
     pv = PreviewDialog(store.get("9001:441"), None)
     pv.resize(580, 780)

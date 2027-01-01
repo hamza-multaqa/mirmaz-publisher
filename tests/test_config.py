@@ -13,7 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.config import DEFAULT_CHANNEL, DEFAULT_HANDLE, Settings, Source  # noqa: E402
+from app.config import (DEFAULT_CHANNEL, DEFAULT_HANDLE, SCHEMA_VERSION,  # noqa: E402
+                        Settings, Source)
 
 # ملف إعدادات بشكل نسخة 1.3.2 (بلا api_base، وبيه حقول قديمة من 1.2)
 OLD_SETTINGS = {
@@ -55,6 +56,19 @@ class LoadOldFileTest(unittest.TestCase):
 
     def write(self, data) -> None:
         self.path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def test_old_file_turns_autostart_on(self):
+        """«يشتغل مع الويندوز» صار تلقائي: أي ملف قديم بينفعّل، حتى لو كان مطفي."""
+        data = dict(OLD_SETTINGS)
+        data["schema_version"] = 4
+        data["autostart"] = False
+        self.write(data)
+        s = Settings.load(self.path)
+        self.assertTrue(s.autostart)
+        self.assertEqual(s.schema_version, SCHEMA_VERSION)
+
+    def test_new_settings_start_with_autostart_on(self):
+        self.assertTrue(Settings().autostart)
 
     def test_loads_132_file_without_crashing(self):
         self.write(OLD_SETTINGS)

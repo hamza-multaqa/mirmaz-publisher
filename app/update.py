@@ -308,8 +308,11 @@ def handoff_if_newer(current, argv=None) -> bool:
     if not found:
         return False
     version, exe = found
+    # نمرّر علامة الإقلاع مع النسخة الجديدة: بدونها النسخة الجديدة تطلّع نافذة
+    # على سطح المكتب أول ما يشتغل ويندوز، و«يشتغل مع الويندوز» يخرب بعد التحديث.
+    carry = [str(a) for a in args[1:] if str(a).startswith("--boot")]
     try:
-        child = subprocess.Popen([str(exe), "--handoff=" + str(current)],
+        child = subprocess.Popen([str(exe), "--handoff=" + str(current)] + carry,
                                  close_fds=True, cwd=str(Path(exe).parent))
     except OSError as error:
         note("hand-off to %s failed: %s" % (version, error))
@@ -335,6 +338,15 @@ def prune_versions(keep: int = 2, running=None) -> None:
     protected = {name for name, _ in folders[:keep]}
     if running:
         protected.add(Path(running).parent.name)
+    # ما نمسح مجلد عليه مفتاح «يشتغل مع الويندوز» — وإلا البرنامج ما يفتح مع ويندوز.
+    try:
+        from . import autostart
+
+        target = autostart.exe_in_command(autostart.registered())
+        if target and autostart.in_versions_dir(target):
+            protected.add(Path(target).parent.name)
+    except Exception:  # noqa: BLE001
+        pass
     for name, exe in folders:
         if name in protected:
             continue

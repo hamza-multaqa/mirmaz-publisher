@@ -21,7 +21,7 @@ DEFAULT_CHANNEL = "@m_almultaqa"
 
 # رقم صيغة ملف الإعدادات. أي تغيير بالحقول لازم يرفعه ويضيف ترحيل بـ_migrate،
 # حتى ملف قديم ينقرا ويتحدّث بدل ما ينرمى.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 # كم مصدر محذوف نخلّي محفوظ (عشان يرجع مثل ما كان إذا انضاف مرة ثانية)
 REMEMBER_LIMIT = 10
 
@@ -104,7 +104,10 @@ class Settings:
     text_only_auto: bool = True
     publish_delay: int = 0          # دقايق الانتظار قبل النشر التلقائي (0 = فوراً)
     publish_interval: int = 120     # دقايق الفاصل بين منشور ومنشور (0 = بلا فاصل)
-    autostart: bool = False
+    # «يشتغل مع الويندوز» تلقائي دايماً (ماكو مفتاح بالإعدادات). الخانة باقية حتى
+    # أي ملف إعدادات قديم ينقرا بلا مشاكل، والبرنامج يخلّيها True بكل تشغيل.
+    autostart: bool = True
+    autostart_chosen: bool = False
 
     setup_done: bool = False
     # مسار التركيب الثابت (ملف البرنامج الأصلي) — عليه ينكتب مفتاح «يشتغل مع الويندوز»
@@ -368,6 +371,9 @@ def _migrate(obj: "Settings", from_version: int) -> None:
     for src in obj.sources:
         src.handle = (src.handle or "").strip()
         src.whatsapp = (src.whatsapp or "").strip()
+    if from_version < 5:
+        # صار تلقائي دايماً: أي ملف قديم (حتى لو الخيار كان مطفي) ينفعّل.
+        obj.autostart = True
     if from_version >= SCHEMA_VERSION:
         return
     # (ماكو ترحيل مطلوب من ١ ل٢ — الحقول القديمة تنشال بـload وهي معروفة.)
