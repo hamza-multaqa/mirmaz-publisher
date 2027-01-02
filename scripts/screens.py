@@ -300,6 +300,11 @@ def main() -> None:
         bar = area.verticalScrollBar()
         bar.setValue(int(bar.maximum() * 0.86))
     grab(win, "4d-settings-timing.png")
+    # كارت الشبكة: عنوان الوسيط + العنوان الفعلي
+    for area in win.settings_page.findChildren(type(win.history_area)):
+        bar = area.verticalScrollBar()
+        bar.setValue(int(bar.maximum() * 0.5))
+    grab(win, "4f-settings-network.png")
     # كارت «يشتغل مع الويندوز» كامل مع سطر الحالة والمسار
     for area in win.settings_page.findChildren(type(win.history_area)):
         bar = area.verticalScrollBar()

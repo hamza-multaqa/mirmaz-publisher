@@ -14,17 +14,24 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from . import proxy as proxymod
+from . import relay
 
 API_BASE = "https://api.telegram.org"
 
 
 def clean_base(value: str) -> str:
-    """عنوان API: https فقط، وبلا / بالنهاية. الفاضي = تليكرام الرسمي."""
+    """عنوان API: https فقط، وبلا / بالنهاية.
+
+    الفاضي = الوسيط الافتراضي (أو تليكرام الرسمي إذا ماكو وسيط). والعنوان
+    الميت (وسيط وقف) ينستبدل بالوسيط الافتراضي بدل ما يوقف البرنامج.
+    """
     v = (value or "").strip().rstrip("/")
     if not v:
-        return API_BASE
+        return relay.default_base(API_BASE)
     if not v.lower().startswith("https://"):
-        return API_BASE
+        return relay.default_base(API_BASE)
+    if relay.is_dead(v):
+        return relay.default_base(API_BASE)
     return v
 
 ALLOWED_UPDATES = [

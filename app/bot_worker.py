@@ -28,7 +28,7 @@ from .store import FAILED, HELD, IGNORED, SENT, Store
 log = logging.getLogger("mirmaz.bot")
 
 CAPTION_LIMIT = 1024          # حد تليكرام لكابشن الصورة
-POLL_TIMEOUT = 5              # ثواني الانتظار بكل long poll
+POLL_TIMEOUT = 25             # ثواني الانتظار بكل long poll (أقل طلبات = حمل أقل على الوسيط)
 CATCHUP_ROUNDS = 10           # جولات الجلب عند الفتح
 # منشور وصل والتطبيق مسكّر: ينشر تلقائي إذا عمره أقل من هذا. الأقدم ينتظر ضغطة،
 # حتى ما ينزل منشور قديم (أسبوع مثلاً) لحاله أول ما يفتح البرنامج.

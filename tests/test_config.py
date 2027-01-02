@@ -70,6 +70,25 @@ class LoadOldFileTest(unittest.TestCase):
     def test_new_settings_start_with_autostart_on(self):
         self.assertTrue(Settings().autostart)
 
+
+    def test_dead_relay_address_is_cleared(self):
+        """وسيط Netlify وقف: أي إعداد قديم يشير له ينشال ويرجع للوسيط المدمج."""
+        data = dict(OLD_SETTINGS)
+        data["schema_version"] = 5
+        data["api_base"] = "https://multaqa-proxy.netlify.app/9e1f82830e24df879b49163f349db9e9e9c9dad8"
+        self.write(data)
+        s = Settings.load(self.path)
+        self.assertEqual(s.api_base, "")
+        self.assertEqual(s.api_base_clean(), "https://api.telegram.org")
+
+    def test_custom_relay_address_is_kept(self):
+        data = dict(OLD_SETTINGS)
+        data["schema_version"] = 5
+        data["api_base"] = "https://example.test/relay"
+        self.write(data)
+        s = Settings.load(self.path)
+        self.assertEqual(s.api_base_clean(), "https://example.test/relay")
+
     def test_loads_132_file_without_crashing(self):
         self.write(OLD_SETTINGS)
         s = Settings.load(self.path)                 # كان ينهب هون

@@ -207,13 +207,17 @@ class SettingsPage(QWidget):
         f8 = QFormLayout()
         f8.setSpacing(8)
         self.in_api_base = QLineEdit(self.settings.api_base)
-        self.in_api_base.setPlaceholderText("https://api.telegram.org")
+        self.in_api_base.setPlaceholderText("اتركه فاضي — الوسيط مضبوط داخل النسخة")
         self.in_api_base.setLayoutDirection(Qt.LeftToRight)
-        f8.addRow(muted("عنوان API"), self.in_api_base)
+        f8.addRow(muted("عنوان الوسيط (اختياري)"), self.in_api_base)
         v7.addLayout(f8)
+        self.lbl_api_base = muted("")
+        self.lbl_api_base.setWordWrap(True)
+        self.lbl_api_base.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        v7.addWidget(self.lbl_api_base)
         v7.addWidget(muted(
-            "خليها فاضية إلا إذا كنت تمرّ من سيرفر وسيط (Cloudflare Worker) يوصلك بتليكرام — "
-            "بعدها اكتب عنوانه، ولازم يبدأ بـhttps://"
+            "خليها فاضية. النسخة تجي بعنوان الوسيط جاهز (Cloudflare Worker) لأن تليكرام محجوب "
+            "مباشرة من العراق. اكتب شي هنا بس إذا انطلب منك عنوان جديد، ولازم يبدأ بـ https"
         ))
         rowm = QHBoxLayout()
         self.cmb_mode = QComboBox()
@@ -223,6 +227,7 @@ class SettingsPage(QWidget):
         idx = max(0, self.cmb_mode.findData(self.settings.proxy_mode))
         self.cmb_mode.setCurrentIndex(idx)
         self.cmb_mode.currentIndexChanged.connect(self._sync_proxy_fields)
+        self._sync_api_base()
         rowm.addWidget(self.cmb_mode, 1)
         v7.addLayout(rowm)
         f7 = QFormLayout()
@@ -503,6 +508,13 @@ class SettingsPage(QWidget):
         for w in (self.in_proxy, self.in_proxy_user, self.in_proxy_pass):
             w.setEnabled(manual)
 
+    def _sync_api_base(self) -> None:
+        """يكتب العنوان الفعلي اللي البرنامج يكلّم بيه تليكرام."""
+        lbl = getattr(self, "lbl_api_base", None)
+        if lbl is None:
+            return
+        lbl.setText("يتصل بـ: %s" % self.settings.api_base_clean())
+
     def _test_net(self) -> None:
         self.btn_net.setEnabled(False)
         self.lbl_net.setText("جاري الاختبار… (تليكرام، بروكسي ويندوز، والمباشر)")
@@ -652,4 +664,5 @@ class SettingsPage(QWidget):
         if autostart.is_supported():
             autostart.refresh(s)
         self._sync_start()
+        self._sync_api_base()
         self.on_saved()

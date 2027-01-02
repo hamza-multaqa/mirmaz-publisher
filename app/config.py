@@ -319,13 +319,9 @@ class Settings:
         return [s.key.strip().lstrip("@").lower() for s in self.enabled_sources()]
 
     def api_base_clean(self) -> str:
-        from .bot_api import API_BASE, clean_base
+        from .bot_api import clean_base
 
-        raw = (self.api_base or "").strip()
-        fixed = clean_base(raw)
-        if raw and fixed == API_BASE and not raw.rstrip("/").lower().startswith("https://"):
-            return API_BASE
-        return fixed
+        return clean_base(self.api_base)
 
     def proxy_config(self):
         """إعداد البروكسي الفعلي حسب الوضع المختار."""
@@ -371,6 +367,15 @@ def _migrate(obj: "Settings", from_version: int) -> None:
     for src in obj.sources:
         src.handle = (src.handle or "").strip()
         src.whatsapp = (src.whatsapp or "").strip()
+    # وسيط Netlify وقف (خلصت مدة التشغيل بالخطة المجانية): أي إعداد قديم يشير له
+    # ينشال، فيرجع البرنامج للوسيط الجديد المدمج بالنسخة.
+    try:
+        from . import relay as _relay
+
+        if _relay.is_dead(obj.api_base):
+            obj.api_base = ""
+    except Exception:
+        pass
     if from_version < 5:
         # صار تلقائي دايماً: أي ملف قديم (حتى لو الخيار كان مطفي) ينفعّل.
         obj.autostart = True
