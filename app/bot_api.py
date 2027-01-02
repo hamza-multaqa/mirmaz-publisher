@@ -18,6 +18,9 @@ from . import relay
 
 API_BASE = "https://api.telegram.org"
 
+# وكيل المستخدم: Cloudflare ترفض Python-urllib (خطأ 1010) فما نوصل الوسيط بدونها.
+USER_AGENT = "MultaqaPublisher/1.0"
+
 
 def clean_base(value: str) -> str:
     """عنوان API: https فقط، وبلا / بالنهاية.
@@ -162,7 +165,7 @@ class BotAPI:
              timeout: Optional[int] = None,
              files: Optional[Dict[str, Tuple[str, bytes, str]]] = None) -> Any:
         params = params or {}
-        headers = {}
+        headers = {"User-Agent": USER_AGENT}
         if files:
             body, ctype = _multipart(params, files)
             headers["Content-Type"] = ctype
@@ -259,7 +262,8 @@ class BotAPI:
             raise BotAPIError(0, "ماكو ملف بهذي الرسالة.")
         url = self._file_url(file_path)
         try:
-            with self._opener.open(Request(url), timeout=90) as resp:
+            with self._opener.open(Request(url, headers={"User-Agent": USER_AGENT}),
+                                   timeout=90) as resp:
                 data = resp.read(max_bytes + 1)
         except HTTPError as exc:
             raise BotAPIError(exc.code, "ما نزلت الصورة من تليكرام.")

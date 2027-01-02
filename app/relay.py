@@ -12,7 +12,7 @@ api.telegram.org. الوسيط الأول كان على Netlify، ووقف لأ�
 from __future__ import annotations
 
 # عنوان الوسيط الجديد (فاضي = نكلّم تليكرام مباشرة).
-RELAY_BASE = ""
+RELAY_BASE = "https://multaqa-relay.hamza94wee.workers.dev/9e1f82830e24df879b49163f349db9e9e9c9dad8"
 
 # عناوين ميتة: أي إعداد قديم يشير لها ينستبدل بالعنوان الجديد تلقائياً.
 DEAD_BASES = ("multaqa-proxy.netlify.app",)

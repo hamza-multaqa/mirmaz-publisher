@@ -18,6 +18,9 @@ Cloudflare Workers ما يحسب وقت الانتظار، والخطة المج
 3. العنوان: `https://<worker>.<account>.workers.dev/<SECRET>` — وهو نفسه اللي
    ينكتب بـ`app/relay.py` (`RELAY_BASE`).
 
+المنشور هسة: `https://multaqa-relay.hamza94wee.workers.dev/9e1f82830e24df879b49163f349db9e9e9c9dad8`
+(حساب Cloudflare على hamza94wee@gmail.com، واسم السكربت `multaqa-relay`).
+
 ## الفحص
 
 ```

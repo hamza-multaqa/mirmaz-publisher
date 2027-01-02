@@ -79,7 +79,9 @@ class LoadOldFileTest(unittest.TestCase):
         self.write(data)
         s = Settings.load(self.path)
         self.assertEqual(s.api_base, "")
-        self.assertEqual(s.api_base_clean(), "https://api.telegram.org")
+        from app import relay
+
+        self.assertEqual(s.api_base_clean(), relay.default_base("https://api.telegram.org"))
 
     def test_custom_relay_address_is_kept(self):
         data = dict(OLD_SETTINGS)
@@ -104,8 +106,10 @@ class LoadOldFileTest(unittest.TestCase):
     def test_new_field_defaults_when_missing(self):
         self.write(OLD_SETTINGS)
         s = Settings.load(self.path)
-        self.assertEqual(s.api_base, "")            # افتراضي = تليكرام الرسمي
-        self.assertEqual(s.api_base_clean(), "https://api.telegram.org")
+        self.assertEqual(s.api_base, "")            # افتراضي = الوسيط المدمج
+        from app import relay
+
+        self.assertEqual(s.api_base_clean(), relay.default_base("https://api.telegram.org"))
 
     def test_new_field_round_trip(self):
         self.write(OLD_SETTINGS)

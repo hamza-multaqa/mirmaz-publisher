@@ -259,18 +259,23 @@ class _RecordingOpener:
 class ApiBaseTest(unittest.TestCase):
     def test_clean_base(self):
         from app.bot_api import API_BASE, clean_base
+        from app import relay
 
-        self.assertEqual(clean_base(""), API_BASE)
+        self.assertEqual(clean_base(""), relay.default_base(API_BASE))
         self.assertEqual(clean_base("https://worker.example.workers.dev/"),
                          "https://worker.example.workers.dev")
-        self.assertEqual(clean_base("http://worker.example"), API_BASE)   # بلا تشفير = مرفوض
+        self.assertEqual(clean_base("http://worker.example"),
+                         relay.default_base(API_BASE))   # بلا تشفير = مرفوض
         self.assertEqual(clean_base("  https://a.b/c  "), "https://a.b/c")
 
-    def test_default_urls_unchanged(self):
+    def test_default_urls_use_the_relay(self):
+        from app import relay
+
+        base = relay.default_base("https://api.telegram.org")
         api = BotAPI("123:abc")
-        self.assertEqual(api._url("getMe"), "https://api.telegram.org/bot123:abc/getMe")
+        self.assertEqual(api._url("getMe"), base + "/bot123:abc/getMe")
         self.assertEqual(api._file_url("photos/a.jpg"),
-                         "https://api.telegram.org/file/bot123:abc/photos/a.jpg")
+                         base + "/file/bot123:abc/photos/a.jpg")
 
     def test_custom_base_used_for_calls_and_files(self):
         api = BotAPI("123:abc", api_base="https://w.example.dev/")
@@ -293,12 +298,15 @@ class ApiBaseTest(unittest.TestCase):
         self.assertTrue(rec.urls[0].startswith("https://w.example.dev/file/bot123:abc/"))
 
     def test_settings_clean(self):
+        from app import relay
+
+        base = relay.default_base("https://api.telegram.org")
         s = Settings()
-        self.assertEqual(s.api_base_clean(), "https://api.telegram.org")
+        self.assertEqual(s.api_base_clean(), base)
         s.api_base = "https://w.example.dev/"
         self.assertEqual(s.api_base_clean(), "https://w.example.dev")
         s.api_base = "w.example.dev"
-        self.assertEqual(s.api_base_clean(), "https://api.telegram.org")
+        self.assertEqual(s.api_base_clean(), base)
 
     def test_worker_uses_base(self):
         from app.bot_worker import BotWorker
@@ -313,7 +321,9 @@ class ApiBaseTest(unittest.TestCase):
         w = BotWorker(s, st)
         self.assertEqual(w._client().base, "https://w.example.dev")
         s.api_base = ""
-        self.assertEqual(w._client().base, "https://api.telegram.org")
+        from app import relay
+
+        self.assertEqual(w._client().base, relay.default_base("https://api.telegram.org"))
         st.close()
 
 
